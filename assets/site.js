@@ -33,8 +33,11 @@
     o.lastChild.textContent = j.result;
     p.setAttribute('stroke-width', 3);
     p.setAttribute('vector-effect', 'non-scaling-stroke');
-    $('labels').append(l); $('outs').append(o); $('wsvg').append(p);
-    return { l, o, p };
+    const h = p.cloneNode();
+    h.setAttribute('stroke-width', 9);
+    h.style.stroke = 'var(--halo)';
+    $('labels').append(l); $('outs').append(o); $('wsvg').append(p); $('wsvg').prepend(h);
+    return { l, o, p, h };
   });
   let raf = 0, sayKey = '', over = false;
 
@@ -52,11 +55,15 @@
       const raw = Math.max(0, Math.min(1, (local - (L - 1500) + 1100) / 900));
       const p = raw * raw * (3 - 2 * raw), y = paths[i][1], ok = p >= 1;
       const n = paths[i].map((v, k) => k % 2 ? v + (y - v) * p : v);
-      const c = ok ? 'var(--ink)' : 'var(--red)', w = W[i];
-      w.p.setAttribute('d', 'M' + n.slice(0, 2).join(' ') + 'C' + n.slice(2, 8).join(' ') + 'S' + n.slice(8, 12).join(' ') + 'S' + n.slice(12).join(' '));
+      const c = ok ? 'var(--solved)' : 'var(--tangle)', w = W[i];
+      const d = 'M' + n.slice(0, 2).join(' ') + 'C' + n.slice(2, 8).join(' ') + 'S' + n.slice(8, 12).join(' ') + 'S' + n.slice(12).join(' ');
+      w.p.setAttribute('d', d);
+      w.h.setAttribute('d', d);
+      w.h.style.visibility = ok ? '' : 'hidden';
       w.p.style.stroke = c;
       w.l.style.color = c;
-      w.o.firstChild.style.borderTop = ok ? '3px solid var(--ink)' : '3px dotted var(--faint)';
+      w.o.firstChild.style.borderTop = ok ? '3px solid var(--solved)' : '3px dotted var(--faint)';
+      w.o.firstChild.style.boxShadow = ok ? '0 3px var(--halo), 0 -3px var(--halo)' : '';
       w.o.lastChild.style.visibility = ok ? '' : 'hidden';
       at += L;
     });

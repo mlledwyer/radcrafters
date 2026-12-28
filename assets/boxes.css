@@ -5,7 +5,7 @@
 /* Always the reverse of the current mode, so it matches the page background */
 .bx main>.work{background:var(--ink);color:var(--bg)}
 .bx .work .grid{border-radius:8px;overflow:hidden;background:var(--bg);border-color:var(--bg)}.bx .grid div{background:var(--ink)}
-[data-theme=dark] .bx .grid p{color:#3A484B}[data-theme=dark] .bx .grid .t{color:#C92A12}
+[data-theme=dark] .bx .grid p{color:#3A484B}.bx .grid .t{color:var(--flip)}
 .bx .panel,.bx .chat{border-radius:var(--r)}
 [data-theme=dark] .bx .panel,[data-theme=dark] .bx .chat{border-color:#F3F6F6}
 
