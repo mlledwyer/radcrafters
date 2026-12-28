@@ -22,3 +22,4 @@
 .bx .chat{margin:0}
 .bx .foot>*{flex-basis:100%;padding:16px 20px}
 }
+.bx .foot .in,.bx .foot .in:hover{background:var(--btn);color:var(--on);text-decoration:none}
