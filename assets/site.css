@@ -24,9 +24,7 @@ button{cursor:pointer}
 .top nav>*{flex:1 0 auto;display:flex;align-items:center;justify-content:center;padding:24px 28px;border:0;border-left:4px solid var(--ink);text-decoration:none}
 .top button{gap:14px;background:transparent;color:var(--ink);font:inherit;border-radius:0}
 .top .go,.top .go:hover{background:var(--btn);color:#fff}
-.sw{flex:none;display:flex;width:52px;height:28px;border:4px solid var(--ink)}
-.sw i{width:22px;background:var(--ink)}
-[data-theme=dark] .sw{justify-content:flex-end}
+.top button svg{display:block}.top button .sun,[data-theme=dark] .top button .moon{display:none}[data-theme=dark] .top button .sun{display:block}
 
 /* opening */
 .hero{padding:64px var(--pad)}
@@ -123,9 +121,9 @@ button{cursor:pointer}
 @media(max-width:640px){
 :root{--pad:20px}
 .top{font-size:15px}.top .name{flex-basis:100%;padding:16px 20px}
-.top nav{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--ink);border-top:4px solid var(--ink)}
+.top nav{width:100%;display:grid;grid-template-columns:1fr 1fr 64px;gap:4px;background:var(--ink);border-top:4px solid var(--ink)}
 .top nav>*{border:0;padding:14px 8px;background:var(--bg)}
-.top nav button{grid-column:1/-1;grid-row:2}.top nav .go{grid-column:1/-1}
+.top nav .go{grid-column:1/-1}
 .hero{padding:44px 20px}.home .hero p{margin-top:28px;font-size:20px}
 .wires{padding-bottom:64px}.wl,.outs,.wl svg{height:300px}
 .labels{width:112px;font-size:14px}.outs{width:104px;font-size:14px}.outs div{gap:8px}.outs span{width:80px}
