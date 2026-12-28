@@ -25,7 +25,7 @@
   const touch = ['Website', 'Online store', 'Email', 'Domain', 'Spreadsheets', 'Another app', 'Not sure'];
   const when = { 'Yesterday': 'Understood. I’ll put that at the top.', 'In the next few weeks': 'Good. That gives us some room.', 'There’s a date': '', 'No rush, I’m just tired of it': 'Being tired of it is reason enough.' };
   const fresh = () => ({ a: [], long: false, stage: 'ask', draft: '', multi: [], needDate: false, error: '' });
-  const s = { ...fresh(), name: '', email: '', site: '', trap: '', busy: false };
+  const s = { ...fresh(), name: '', email: '', site: '', busy: false };
 
   const el = (tag, props = {}, ...kids) => {
     const e = document.createElement(tag);
@@ -72,11 +72,11 @@
     s.busy = true;
     const mine = token; token = '';
     try {
-      const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name.trim(), email: s.email.trim(), site: s.site.trim(), answers: summary(), company: s.trap, token: mine }) });
+      const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name.trim(), email: s.email.trim(), site: s.site.trim(), answers: summary(), token: mine }) });
       if (!r.ok) throw new Error(String(r.status));
       s.busy = false; go({ stage: 'sent' });
     } catch (e) {
-      settle('That didn’t go through. Nothing is lost. Please try again.');
+      settle('That didn’t go through. Nothing is lost. Please try again. (' + (/^\d+$/.test(e.message) ? e.message : 'no connection') + ')');
       try { turnstile.reset(widget); } catch (x) {}
     }
   }
@@ -156,7 +156,6 @@
       parts.push(el('form', { class: 'who', novalidate: '', onsubmit: check },
         el('div', { class: 'two' }, field('Your name', 'name', { type: 'text', autocomplete: 'name' }), field('Your email', 'email', { type: 'email', autocomplete: 'email' })),
         field('Your website, if you have one', 'site', { type: 'text', inputmode: 'url', autocomplete: 'url' }),
-        el('div', { class: 'trap', 'aria-hidden': 'true' }, el('input', { type: 'text', tabindex: '-1', autocomplete: 'off', oninput: type('trap') })),
         err, el('button', { class: 'send', text: 'Look it over' })));
     }
     if (s.stage === 'review') {

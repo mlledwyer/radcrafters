@@ -11,6 +11,7 @@ This repository is public. Never add passwords, keys or client details.
 
 ## Before launch
 
+- Connect the chat to email (`data-endpoint` on `#chat` in `index.html`)
 - Remove the `noindex` line from every page
 - Remove or replace the sample client pages
 - Change `CNAME` from `new.radcrafters.com` to `radcrafters.com`
