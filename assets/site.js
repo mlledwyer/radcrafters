@@ -21,7 +21,7 @@
     { label: 'A mess', result: 'Sorted', ask: 'our email is a complete mess', say: ['Messes build up a little at a time.', 'Sorting out which inbox is which.', 'Done. It all lands in one place.'] },
     { label: 'By hand', result: 'Automatic', ask: 'we retype the same list every week', say: ['That adds up. Show me the steps.', 'Building something that does them.', 'Done. The list makes itself now.'] },
     { label: 'Moving', result: 'Moved', ask: 'we have to switch domains. help.', say: ['It’s scary. So much is attached to it.', 'Listing it all first, then moving it.', 'Moved. Nothing got left behind.'] },
-    { label: 'Missing', result: 'Built', ask: 'I wish invoices chased themselves', say: ['Then let’s make that exist.', 'Building it, and trying it with you.', 'Done. It’s yours to keep.'] }
+    { label: 'Problem', result: 'Solution', ask: 'we keep forgetting to chase invoices', say: ['Then let’s build something that remembers.', 'Building it, and trying it with you.', 'Done. It’s yours to keep.'] }
   ];
   const paths = [
     [0,60,140,60,110,330,230,290,170,40,280,70,350,240,450,180],
