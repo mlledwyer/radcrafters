@@ -23,3 +23,5 @@
 .bx .foot>*{flex-basis:100%;padding:16px 20px}
 }
 .bx .foot .in,.bx .foot .in:hover{background:var(--btn);color:var(--on);text-decoration:none}
+.bx .foot>*{display:block;align-content:center;white-space:nowrap}
+@media(min-width:641px) and (max-width:1320px){.bx .foot>*{flex:1 1 auto;padding:24px 18px}}

@@ -38,3 +38,6 @@
   document.addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) open(false); });
   show();
 })();
+
+/* The footer year follows the visitor's own clock, but never goes back before 2026 */
+document.querySelectorAll('.yr').forEach((y) => { y.textContent = Math.max(2026, new Date().getFullYear()); });
