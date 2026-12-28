@@ -193,3 +193,4 @@ a:focus-visible .logo em{width:calc(3ch - .15em);transition:width .54s steps(3,e
 .band a,.band a:hover{display:flex;align-items:center;min-height:64px;padding:0 28px;background:#0C1618;color:#fff;font-weight:700;font-size:22px;text-decoration:none}
 @media(max-width:640px){.page .hero{padding:44px 20px 56px}.duo>div{flex-basis:100%;font-size:18px}.rows div{grid-template-columns:minmax(0,1fr)}.band{padding:44px 20px}}
 .home .duo p+.rows{margin-top:32px}
+.page .grid a{color:inherit}
