@@ -1,5 +1,5 @@
 /* Look B: the original layout. Every dividing line becomes the gap between rounded boxes. */
-.bx{--gap:6px;--r:12px;--lift:#1D3035;background:var(--ink);padding:10px;display:flex;flex-direction:column;gap:var(--gap)}
+.bx{--gap:6px;--r:12px;--lift:#0C1618;background:var(--ink);padding:10px;display:flex;flex-direction:column;gap:var(--gap)}
 .bx main{display:flex;flex-direction:column;gap:var(--gap)}
 .bx main>*{border:0;border-radius:var(--r);background:var(--bg);overflow:hidden}
 .bx main>.work{background:var(--lift)}
