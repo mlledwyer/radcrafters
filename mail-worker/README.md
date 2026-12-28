@@ -1,12 +1,23 @@
-# Mail connector (Cloudflare Worker)
+# The connector (Cloudflare Worker)
 
-`worker.js` is the code for the Worker **radcrafters-mail**. It emails the answers from the site's five questions, using Resend, and sends the person who wrote a copy.
+`worker.js` is the code for the Worker **radcrafters-mail**. It does two jobs:
+
+1. **Mail.** Emails the answers from the site's five questions, using Resend, and sends the person who wrote a copy.
+2. **Client pages.** Sign-in by emailed code, client projects, and Shannon's desk. Client details live in a Cloudflare D1 database, never in this repository.
 
 ## Set up
 1. Cloudflare: Workers & Pages > Create > Start with a Worker, named `radcrafters-mail`. Deploy, then Edit code, paste in `worker.js` and deploy again.
 2. Worker > Settings > Variables and Secrets. Add two secrets: `RESEND_API_KEY` (a Resend key with sending access for radcrafters.com only) and `TURNSTILE_SECRET` (from the Turnstile widget).
-3. The Worker's address and the Turnstile **site key** are public. They go on `#chat` in `index.html`, as `data-endpoint` and `data-sitekey`. Until both are there, the site says it's a preview and sends nothing.
+3. D1 SQL database > Create database, named `radcrafters-clients`. Then Worker > Bindings > Add binding > D1 database, with the variable name `DB`. The tables make themselves.
+4. Worker > Domains > add `api.radcrafters.com`. Sign-in only works from this address, because browsers won't keep someone signed in across unrelated ones.
+5. The Worker's address and the Turnstile **site key** are public. They go on `#chat` in `index.html`, and at the top of `client/api.js`.
 
-`/health` shows whether both secrets are set. Never put a secret in this repository.
+`/health` shows whether the secrets and the database are connected. Never put a secret in this repository.
+
+## How sign-in works
+- Codes are six digits, last 10 minutes, work once and allow five guesses. Limits: 5 an hour and 15 a day per email, 30 an hour per internet address.
+- The page says the same thing whether or not an email belongs to a client.
+- Clients stay signed in for 30 days, Shannon for 7. Removing someone signs them out right away.
+- Only `shannon@radcrafters.com` (`OWNER` in the code) can open the desk.
 
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).

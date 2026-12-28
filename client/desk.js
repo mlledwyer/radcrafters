@@ -1,0 +1,88 @@
+/* Shannon's page: add clients, choose who can sign in, and keep each project up to date. */
+(() => {
+  const app = document.getElementById('app');
+  document.getElementById('who').textContent = 'Your desk';
+  let clients = [], open = null, unsaved = false;
+  addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
+
+  const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
+
+  function adder() {
+    const f = { name: input('Business name', '', { maxlength: 120 }), title: input('What’s the project called?', '', { maxlength: 120, placeholder: 'Moving your email' }), person: input('Who’s your main person there?', '', { maxlength: 120 }), email: input('Their email', '', { type: 'email', maxlength: 200 }) };
+    const err = el('p', { class: 'err', role: 'alert' });
+    return el('details', { class: 'more', open: !clients.length }, el('summary', { text: 'Add a client' }), el('form', { class: 'fill', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      const v = Object.fromEntries(Object.keys(f).map((k) => [k, f[k].i.value.trim()]));
+      if (!v.name || !v.title || !v.person) { err.textContent = 'Please fill in all four.'; return; }
+      if (!/^\S+@\S+\.\S+$/.test(v.email)) { err.textContent = 'That email doesn’t look quite right.'; return; }
+      const r = await call('/desk/client', v);
+      if (r.ok) { open = r.id; await get(); note('Added. They can sign in now, but they won’t get an email until you send them the link.'); }
+      else if (!gone(r)) err.textContent = r.taken ? 'That email is already set up for a client.' : OOPS;
+    } }, f.name.box, f.title.box, f.person.box, f.email.box, err, el('button', { class: 'act', text: 'Add them' })));
+  }
+
+  /* A list you can add to: each row is a few boxes */
+  function rows(title, items, fields, add) {
+    const holder = el('div', { class: 'rowset' }), live = [];
+    const put = (v, focus) => {
+      const boxes = fields.map(([k, label, props]) => [k, input(label, v[k], props)]);
+      const rec = { id: v.id, read: () => ({ id: v.id, ...Object.fromEntries(boxes.map(([k, b]) => [k, b.i.value])) }) };
+      const node = el('div', { class: 'row n' + fields.length }, boxes.map(([, b]) => b.box), v.ticked ? el('p', { class: 'ticked', text: v.ticked }) : null, el('button', { type: 'button', class: 'plain', text: 'Remove', onclick: () => { live.splice(live.indexOf(rec), 1); node.remove(); unsaved = true; } }));
+      live.push(rec); holder.append(node);
+      if (focus) boxes[0][1].i.focus();
+    };
+    items.forEach((v) => put(v));
+    return { read: () => live.map((r) => r.read()), box: el('fieldset', {}, el('legend', { text: title }), holder, el('button', { type: 'button', class: 'plain', text: add, onclick: () => { put({}, true); unsaved = true; } })) };
+  }
+
+  function project(c, p) {
+    const x = p.data, title = input('Project name', p.title, { maxlength: 120 });
+    const stage = el('select', {}, [['agreement', '1. Agreement: they see what we agreed'], ['work', '2. Working: they see what I’ve done'], ['try', '3. Your turn: it works and they’re trying it'], ['handoff', '4. Handed off: it’s all theirs']].map(([v, t]) => el('option', { value: v, text: t })));
+    stage.value = p.stage;
+    const deal = Object.fromEntries([['what', 'What I’ll do'], ['done', 'What “done” means'], ['cost', 'What it costs'], ['fix', 'If something breaks'], ['own', 'Who owns it']].map(([k, l]) => [k, input(l, x.deal[k], { rows: 2, maxlength: 2000 })]));
+    const when = (n) => { const t = p.ticks.find((k) => k.need === n.id); return t ? 'Ticked by ' + t.who + ', ' + new Date(t.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : ''; };
+    const needs = rows('What I need from you', x.needs.map((n) => ({ ...n, ticked: when(n) })), [['text', 'Something for them to do', { maxlength: 500 }]], 'Add something they need to do');
+    const did = rows('What I’ve done', x.did, [['text', 'What you did', { maxlength: 500 }], ['when', 'When', { maxlength: 60, placeholder: 'January 12' }]], 'Add something you’ve done');
+    const own = rows('What you own', x.own, [['what', 'What', { maxlength: 200 }], ['name', 'In whose name', { maxlength: 200 }], ['login', 'Where the login is', { maxlength: 200, placeholder: 'Your password manager' }], ['renews', 'Renews', { maxlength: 100 }]], 'Add something they own');
+    const how = rows('How to do things', x.how, [['title', 'What it’s for', { maxlength: 200 }], ['steps', 'The steps', { rows: 4, maxlength: 6000 }]], 'Add a how-to');
+    const free = input('Fixes are free until', x.free, { maxlength: 100, placeholder: 'January 30' });
+    const err = el('p', { class: 'err', role: 'alert' });
+    const form = el('form', { class: 'fill edit', novalidate: true, oninput: () => { unsaved = true; }, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      if (!title.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
+      const body = { title: title.i.value, stage: stage.value, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
+      const r = await call('/desk/project', p.id ? { id: p.id, ...body } : { client: c.id, ...body });
+      if (r.ok) { unsaved = false; await get(); note('Saved. They’ll see it the next time they open the page.'); }
+      else if (!gone(r)) err.textContent = OOPS + ' Your changes are still here.';
+    } }, title.box, el('label', {}, 'Where it is now', stage),
+    el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), needs.box, did.box, own.box,
+    el('p', { class: 'warn', text: 'Never type a password here. Say where it’s kept instead.' }), how.box, free.box, err,
+    el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' }), p.id ? sure('Remove this project', 'Yes, remove it for good', async () => { const r = await call('/desk/remove', { project: p.id }); if (r.ok) { unsaved = false; await get(); note('Removed.'); } else if (!gone(r)) note(OOPS); }) : null));
+    return form;
+  }
+
+  const LABEL = { agreement: 'Agreement', work: 'Working', try: 'Their turn', handoff: 'Handed off' };
+  function draw() {
+    const c = clients.find((x) => x.id === open);
+    const top = el('section', { class: 'hero' }, el('h1', { text: clients.length ? 'Who needs you today?' : 'Add your first client.' }), el('p', { text: 'Only you can see this page.' }));
+    const list = clients.length ? el('section', { class: 'part' }, el('h2', { text: 'Clients' }), el('ul', { class: 'clients' }, clients.map((x) => el('li', {}, el('button', { type: 'button', 'aria-expanded': String(x.id === open), onclick: () => {
+      if (unsaved && !confirm('You have changes you haven’t saved. Leave them behind?')) return;
+      unsaved = false; open = x.id === open ? null : x.id; draw();
+      const y = document.getElementById('client'); if (y) y.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    } }, el('b', { text: x.name }), el('span', { text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))))) : null;
+    const one = c ? el('section', { class: 'part', id: 'client' }, el('h2', { text: c.name }), el('p', {}, el('a', { href: 'project.html?client=' + c.id, text: 'See what they see' })),
+      el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
+      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p)]),
+      el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
+      el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
+    app.replaceChildren(...[top, el('section', { class: 'part' }, adder()), list, one].filter(Boolean));
+  }
+  async function get() {
+    const r = await call('/desk');
+    if (gone(r)) return;
+    if (r.status === 403) return location.replace('project.html');
+    if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
+    clients = r.clients; draw();
+  }
+  get();
+})();

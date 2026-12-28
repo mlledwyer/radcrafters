@@ -1,0 +1,86 @@
+/* A client's project page. What's here comes from the Worker, and only for someone who is signed in. */
+(() => {
+  const app = document.getElementById('app'), ME = 'shannon@radcrafters.com';
+  const asked = new URLSearchParams(location.search).get('client');
+  let d = null, which = 0;
+
+  const TABS = [
+    { id: 'agreement', name: 'Agreement and payments', from: 0, locked: '' },
+    { id: 'work', name: 'The work', from: 1, locked: 'Opens when I start' },
+    { id: 'handoff', name: 'The handoff', from: 3, locked: 'Opens when it works' }
+  ];
+  const AT = { agreement: 0, work: 1, try: 2, handoff: 3 };
+  const tabFor = (at) => (at === 0 ? 'agreement' : at === 3 ? 'handoff' : 'work');
+  const sec = (title, ...body) => el('section', { class: 'part' }, el('h2', { text: title }), ...body);
+  const table = (label, heads, rows) => el('div', { class: 'wide' }, el('table', { 'aria-label': label }, el('thead', {}, el('tr', {}, heads.map((h) => el('th', { scope: 'col', text: h })))),
+    el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c, i) => el(i ? 'td' : 'th', { scope: i ? null : 'row', text: c || '' })))))));
+  const list = (items) => el('ul', { class: 'lines' }, items.map((t) => el('li', {}, t)));
+  const mailMe = (label, subject) => el('a', { class: 'act', href: writeTo(ME, subject), text: label });
+
+  function agreement(p, at) {
+    const g = p.data.deal, rows = [['What I’ll do', g.what], ['What “done” means', g.done], ['What it costs', g.cost], ['If something breaks', g.fix], ['Who owns it', g.own]].filter((r) => r[1]);
+    return [
+      at === 0 ? ['Let’s get this off your mind.', 'Here’s the short version of what we talked about. If anything looks off, tell me and I’ll fix it.'] : ['What we agreed.', 'It stays here, so neither of us has to remember.'],
+      sec('The short version', rows.length ? el('dl', { class: 'deal' }, rows.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))) : el('p', { text: 'I’m still writing this up. I’ll let you know when it’s ready.' })),
+      el('section', { class: 'part' }, el('h2', { text: 'Who can sign in' }), peopleList(d.people, { me: d.me && d.me.id, client: d.client.id, edit: !d.owner && d.me.role === 'lead', reload: get }))
+    ];
+  }
+
+  function work(p, at) {
+    const head = at === 3 ? ['What I did.', 'A record of the work, in case anyone ever asks.'] : at === 2 ? ['It’s working. Your turn.', 'Give it a try, and tell me if anything feels off.'] : ['I’m on it.', 'What I’ve done so far, and anything I need from you.'];
+    const needs = p.data.needs.map((n) => {
+      const box = el('input', { type: 'checkbox', checked: p.ticks.includes(n.id), disabled: d.owner, onchange: async () => {
+        const on = box.checked; box.disabled = true;
+        const r = await call('/tick', { project: p.id, need: n.id, on });
+        box.disabled = false;
+        if (r.ok) p.ticks = on ? p.ticks.concat(n.id) : p.ticks.filter((x) => x !== n.id);
+        else { box.checked = !on; if (!gone(r)) note(OOPS); }
+      } });
+      return el('label', { class: 'need' }, box, el('span', { text: n.text }));
+    });
+    const did = p.data.did;
+    return [head,
+      needs.length || at < 3 ? sec('What I need from you', needs.length ? el('div', { class: 'needs' }, needs) : el('p', { text: 'Nothing right now. I’ll let you know.' })) : null,
+      sec('What I’ve done', did.length ? (did.some((x) => x.when) ? table('What I’ve done', ['What', 'When'], did.map((x) => [x.text, x.when])) : list(did.map((x) => x.text))) : el('p', { text: 'I’ll add things here as I finish them.' })),
+      at < 3 ? el('section', { class: 'newhere' }, el('div', {}, el('h2', { text: at === 2 ? 'Something’s off?' : 'Got a question?' }), el('p', { text: 'Tell me the way you’d tell a friend. It comes straight to me.' })), el('a', { href: writeTo(ME, p.title), text: 'Write to me' })) : null
+    ];
+  }
+
+  function handoff(p) {
+    const own = p.data.own, how = p.data.how;
+    return [['It’s yours.', 'Everything here belongs to you. You don’t need me to run it, and you don’t have to think about it again.'],
+      own.length ? sec('What you own', table('What you own', ['What', 'In whose name', 'Where the login is', 'Renews'], own.map((o) => [o.what, o.name, o.login, o.renews])), el('p', { text: 'For your safety, passwords are never kept on this page.' })) : null,
+      how.length ? sec('How to do things', how.map((h) => el('details', { class: 'more' }, el('summary', { text: h.title }), el('p', { class: 'keep', text: h.steps })))) : null,
+      sec('If something breaks', el('p', { text: (p.data.free ? 'Fixes are free until ' + p.data.free + '. After that, ' : '') + 'I’ll tell you what it costs before I touch anything.' }), el('p', {}, mailMe('Something broke', 'Something broke: ' + p.title))),
+      el('section', { class: 'newhere' }, el('h2', { text: 'Got something else?' }), el('a', { href: '../#tell', text: 'Tell me how I can help' }))
+    ];
+  }
+
+  function draw() {
+    document.getElementById('who').textContent = d.client.name;
+    const p = d.projects[which];
+    if (!p) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'Nothing here yet.' }), el('p', { text: 'I’m still setting up your project. I’ll write to you when it’s ready.' })));
+    const at = AT[p.stage];
+    let tab = TABS.find((t) => t.id === location.hash.slice(1) && at >= t.from) || TABS.find((t) => t.id === tabFor(at));
+    const nav = el('nav', { class: 'tabs', 'aria-label': 'Your project' }, TABS.map((t) => {
+      const now = tabFor(at) === t.id, open = at >= t.from;
+      const words = [el('b', { text: t.name }), el('span', { text: !open ? t.locked : now ? (at === 3 ? 'All yours' : at === 2 ? 'Your turn' : 'Happening now') : 'Done' })];
+      return open ? el('a', { href: '#' + t.id, 'aria-current': t === tab ? 'page' : null }, words) : el('div', {}, words);
+    }));
+    const [[title, intro], ...parts] = (tab.id === 'agreement' ? agreement : tab.id === 'work' ? work : handoff)(p, at);
+    app.replaceChildren(...[
+      d.owner ? el('p', { class: 'strip' }, 'This is what ' + d.client.name + ' sees. ', el('a', { href: 'desk.html', text: 'Back to your desk' })) : null,
+      d.projects.length > 1 ? el('nav', { class: 'which', 'aria-label': 'Your projects' }, d.projects.map((x, i) => el('button', { type: 'button', text: x.title, 'aria-pressed': String(i === which), onclick: () => { which = i; history.replaceState(null, '', location.pathname + location.search); draw(); } }))) : null,
+      nav, el('section', { class: 'hero' }, el('p', { class: 'eyebrow', text: p.title }), el('h1', { text: title }), el('p', { text: intro })), ...parts].filter(Boolean));
+    document.title = p.title + ': Radcrafters';
+  }
+  async function get() {
+    const r = await call('/me' + (asked ? '?client=' + encodeURIComponent(asked) : ''));
+    if (gone(r)) return;
+    if (r.ok && !r.client) return location.replace('desk.html');
+    if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', { text: 'It’s probably the connection. Your project is fine.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
+    d = r; draw();
+  }
+  addEventListener('hashchange', () => { if (d) { draw(); scrollTo(0, 0); } });
+  get();
+})();
