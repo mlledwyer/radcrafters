@@ -133,3 +133,4 @@ body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:b
 .pays b,.pays span{display:block;overflow-wrap:anywhere}.pays b{font-size:21px;letter-spacing:-.02em}.pays .hot{margin-top:6px;font-weight:700}
 .pays strong{font-size:32px;line-height:1;letter-spacing:-.045em}.pays .end{margin:0!important;justify-self:end}.pays .acts{justify-content:flex-end}
 @media(max-width:700px){.pays li{grid-template-columns:minmax(0,1fr) auto}.pays li>:last-child:not(:empty){grid-column:1/-1;justify-self:start;justify-content:flex-start}}
+.part>.more:first-child{border-top:0}

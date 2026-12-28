@@ -21,6 +21,29 @@
     } }, f.name.box, f.title.box, f.person.box, f.email.box, err, el('button', { class: 'act', text: 'Add them' })));
   }
 
+  /* Sets up a client and their project from a block of text, so nobody has to fill in twenty boxes */
+  function paster() {
+    const t = input('Paste the whole block here', '', { rows: 8, maxlength: 60000, spellcheck: 'false' }), err = el('p', { class: 'err', role: 'alert' }), btn = el('button', { class: 'act', text: 'Set it up' });
+    return el('details', { class: 'more' }, el('summary', { text: 'Paste a project from Claude' }), el('form', { class: 'signs', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      const raw = t.i.value, a = raw.indexOf('{'), z = raw.lastIndexOf('}');
+      let v = null;
+      try { v = JSON.parse(raw.slice(a, z + 1)); } catch (x) {}
+      const c = v && v.client, j = v && v.project;
+      if (!c || !j || ![c.name, c.person, c.email, j.title].every((x) => typeof x === 'string' && x.trim())) { err.textContent = 'That doesn’t look like a whole project. Copy it again, from the first { to the last }.'; return; }
+      btn.disabled = true; btn.textContent = 'Setting it up';
+      const made = await call('/desk/client', { name: c.name, person: c.person, email: c.email, title: j.title });
+      let ok = false;
+      if (made.ok) {
+        const all = await call('/desk'), mine = all.ok && all.clients.find((x) => x.id === made.id), one = mine && mine.projects[0];
+        if (one) ok = (await call('/desk/project', { id: one.id, title: j.title, stage: j.stage || 'agreement', data: j.data || {} })).ok;
+      }
+      btn.disabled = false; btn.textContent = 'Set it up';
+      if (made.ok) { open = made.id; await get(); note(ok ? 'All set up. Read it over before you invite them. Nothing has been emailed.' : 'They’re added, but the project details didn’t save. Remove them and paste it again.'); const y = document.getElementById('client'); if (y) y.scrollIntoView(); }
+      else if (!gone(made)) err.textContent = made.taken ? 'That email is already set up for another client. If it’s an old test, remove that one first, then try again.' : OOPS;
+    } }, t.box, err, btn));
+  }
+
   /* A list you can add to: each row is a few boxes */
   function rows(title, items, fields, add) {
     const holder = el('div', { class: 'rowset' }), live = [];
@@ -149,7 +172,7 @@
       c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), wording ? papers(c, p) : null, stripe ? money(c, p) : null]),
       el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
-    app.replaceChildren(...[top, el('section', { class: 'part' }, adder()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
+    app.replaceChildren(...[top, el('section', { class: 'part' }, adder(), paster()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
   }
   async function get() {
     const r = await call('/desk');
