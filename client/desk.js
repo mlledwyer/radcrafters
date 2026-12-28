@@ -5,7 +5,7 @@
   let clients = [], open = null, unsaved = false, wording = '', own = false;
   addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
 
-  const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
+  const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true', 'data-bwignore': true, ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
 
   function adder() {
     const f = { name: input('Business name', '', { maxlength: 120 }), title: input('What’s the project called?', '', { maxlength: 120, placeholder: 'Moving your email' }), person: input('Who’s your main person there?', '', { maxlength: 120 }), email: input('Their email', '', { type: 'email', maxlength: 200 }) };
@@ -43,11 +43,11 @@
     const when = (n) => { const t = p.ticks.find((k) => k.need === n.id); return t ? 'Ticked by ' + t.who + ', ' + new Date(t.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : ''; };
     const needs = rows('What I need from you', x.needs.map((n) => ({ ...n, ticked: when(n) })), [['text', 'Something for them to do', { maxlength: 500 }]], 'Add something they need to do');
     const did = rows('What I’ve done', x.did, [['text', 'What you did', { maxlength: 500 }], ['when', 'When', { maxlength: 60, placeholder: 'January 12' }]], 'Add something you’ve done');
-    const own = rows('What you own', x.own, [['what', 'What', { maxlength: 200 }], ['name', 'In whose name', { maxlength: 200 }], ['login', 'Where the login is', { maxlength: 200, placeholder: 'Your password manager' }], ['renews', 'Renews', { maxlength: 100 }]], 'Add something they own');
+    const own = rows('What you own', x.own, [['what', 'What', { maxlength: 200 }], ['name', 'In whose name', { maxlength: 200 }], ['login', 'Where the keys are kept', { maxlength: 200 }], ['renews', 'Renews', { maxlength: 100 }]], 'Add something they own');
     const how = rows('How to do things', x.how, [['title', 'What it’s for', { maxlength: 200 }], ['steps', 'The steps', { rows: 4, maxlength: 6000 }]], 'Add a how-to');
     const free = input('Fixes are free until', x.free, { maxlength: 100, placeholder: 'January 30' });
     const err = el('p', { class: 'err', role: 'alert' });
-    const form = el('form', { class: 'fill edit', novalidate: true, oninput: () => { unsaved = true; }, onsubmit: async (e) => {
+    const form = el('form', { class: 'fill edit', autocomplete: 'off', novalidate: true, oninput: () => { unsaved = true; }, onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
       if (!title.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
       const body = { title: title.i.value, stage: stage.value, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
@@ -56,7 +56,7 @@
       else if (!gone(r)) err.textContent = OOPS + ' Your changes are still here.';
     } }, title.box, el('label', {}, 'Where it is now', stage),
     el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), needs.box, did.box, own.box,
-    el('p', { class: 'warn', text: 'Never type a password here. Say where it’s kept instead.' }), how.box, free.box, err,
+    el('p', { class: 'warn', text: 'Only say where the keys are kept, like the name of their vault. Never the keys themselves.' }), how.box, free.box, err,
     el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' }), p.id ? sure('Remove this project', p.papers.some((a) => a.status === 'signed') ? 'Yes, remove it and its signed agreement' : 'Yes, remove it for good', async () => { const r = await call('/desk/remove', { project: p.id }); if (r.ok) { unsaved = false; await get(); note('Removed.'); } else if (!gone(r)) note(OOPS); }) : null));
     return form;
   }
