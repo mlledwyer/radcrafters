@@ -127,3 +127,9 @@ body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:b
 .letter{max-width:760px;margin:16px 0 8px;padding:24px 28px;border:3px solid var(--ink);border-radius:var(--r);background:var(--field)}
 .who .letter{grid-column:1/-1}.letter dl{margin:0 0 18px;padding:0 0 16px;border-bottom:2px solid var(--ink)}.letter dl div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:4px 12px;padding:3px 0}
 .letter dt{font:400 15px/1.7 var(--mono)}.letter dd{margin:0;font-weight:700}.letter p{margin:0 0 20px}
+/* payments */
+.pays{margin:0 0 24px;padding:0;list-style:none}
+.pays li{display:grid;grid-template-columns:minmax(0,1.6fr) auto minmax(180px,1fr);gap:8px 32px;align-items:center;padding:18px 0;border-top:2px solid var(--ink)}
+.pays b,.pays span{display:block;overflow-wrap:anywhere}.pays b{font-size:21px;letter-spacing:-.02em}.pays .hot{margin-top:6px;font-weight:700}
+.pays strong{font-size:32px;line-height:1;letter-spacing:-.045em}.pays .end{margin:0!important;justify-self:end}.pays .acts{justify-content:flex-end}
+@media(max-width:700px){.pays li{grid-template-columns:minmax(0,1fr) auto}.pays li>:last-child:not(:empty){grid-column:1/-1;justify-self:start;justify-content:flex-start}}

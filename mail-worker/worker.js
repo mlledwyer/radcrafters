@@ -3,10 +3,12 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /leave /tick /people /sign /tell      GET /me
-//      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording      GET /desk     (Shannon only)
+//      POST /code /enter /leave /tick /people /sign /tell /pay /paid /receipt      GET /me
+//      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
+//      POST /stripe    messages from Stripe, checked by signature
 // GET /health shows what's connected.
 // Secrets (set in Cloudflare, never in this file): RESEND_API_KEY, TURNSTILE_SECRET
+// Secrets for payments: STRIPE_SECRET_KEY (a restricted key is best), STRIPE_WEBHOOK_SECRET. Until both are set, nobody can pay online.
 // Binding: DB, a D1 database. The tables are made automatically the first time they're needed.
 // Optional variables: MAIL_TO, MAIL_FROM
 
@@ -30,7 +32,12 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), version: 6 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 7 });
+    // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
+    if (url.pathname === "/stripe" && request.method === "POST") {
+      try { return await fromStripe(request, env, ctx, reply); }
+      catch (e) { console.log("stripe message", String(e)); return reply({ ok: false }, 500); }
+    }
     if (!ALLOWED.includes(origin)) return reply({ ok: false }, 403);
     try {
       if (url.pathname === "/send" && request.method === "POST") return await send(request, env, ctx, reply);
@@ -138,6 +145,10 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS agreements (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, status TEXT NOT NULL, from_name TEXT NOT NULL, from_at INTEGER NOT NULL, consent TEXT NOT NULL, signed_name TEXT, signed_email TEXT, signed_at INTEGER, signed_ip TEXT, signed_agent TEXT)",
   "CREATE TABLE IF NOT EXISTS wording (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS notes (about TEXT NOT NULL, person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, at INTEGER NOT NULL)",
+  // Money is whole cents. turn goes up whenever a checkout runs out or fails, so the next one is new.
+  "CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, label TEXT NOT NULL, cents INTEGER NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'due', how TEXT, session TEXT, intent TEXT, turn INTEGER NOT NULL DEFAULT 0, failed INTEGER, paid_at INTEGER, created INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS payments_project ON payments (project_id)",
+  "CREATE INDEX IF NOT EXISTS payments_intent ON payments (intent)",
   "CREATE INDEX IF NOT EXISTS notes_person ON notes (person_id, about)",
   "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
   "CREATE INDEX IF NOT EXISTS codes_email ON codes (email, created)",
@@ -196,6 +207,9 @@ async function portal(url, request, env, ctx, reply) {
   if (!get && path === "/people") return people(b, me, env, reply);
   if (!get && path === "/tell") return tell(b, me, request, env, reply);
   if (!get && path === "/sign") return sign(b, me, request, env, ctx, reply);
+  if (!get && path === "/pay") return pay(b, me, request, env, reply);
+  if (!get && path === "/paid") return paid(b, me, env, ctx, reply);
+  if (!get && path === "/receipt") return receipt(b, me, env, reply);
   if (path.startsWith("/desk")) {
     if (!me.owner) return reply({ ok: false }, 403);
     if (get && path === "/desk") return showDesk(env, reply);
@@ -204,6 +218,7 @@ async function portal(url, request, env, ctx, reply) {
     if (!get && path === "/desk/remove") return remove(b, env, reply);
     if (!get && path === "/desk/agreement") return offer(b, env, reply);
     if (!get && path === "/desk/withdraw") return withdraw(b, env, reply);
+    if (!get && path === "/desk/payment") return deskPayment(b, env, ctx, reply);
     if (!get && path === "/desk/wording") return saveWording(b, env, reply);
   }
   return reply({ ok: false }, 404);
@@ -271,16 +286,17 @@ async function showClient(url, me, env, reply) {
   if (!id) return reply({ ok: true, owner: true });
   const client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(id).first();
   if (!client) return reply({ ok: false }, 404);
-  const [who, projects, ticks, papers] = await Promise.all([
+  const [who, projects, ticks, papers, money] = await Promise.all([
     all(env.DB.prepare(PEOPLE + " WHERE client_id = ? ORDER BY created, rowid").bind(id)),
     all(env.DB.prepare("SELECT id, title, stage, data FROM projects WHERE client_id = ? ORDER BY created DESC, rowid DESC").bind(id)),
     all(env.DB.prepare("SELECT t.project_id, t.need FROM ticks t JOIN projects p ON p.id = t.project_id WHERE p.client_id = ?").bind(id)),
-    all(env.DB.prepare("SELECT a.id, a.project_id, a.title, a.body, a.hash, a.status, a.from_name, a.from_at, a.consent, a.signed_name, a.signed_email, a.signed_at FROM agreements a JOIN projects p ON p.id = a.project_id WHERE p.client_id = ? AND a.status <> 'withdrawn' ORDER BY a.from_at DESC, a.rowid DESC").bind(id))
+    all(env.DB.prepare("SELECT a.id, a.project_id, a.title, a.body, a.hash, a.status, a.from_name, a.from_at, a.consent, a.signed_name, a.signed_email, a.signed_at FROM agreements a JOIN projects p ON p.id = a.project_id WHERE p.client_id = ? AND a.status <> 'withdrawn' ORDER BY a.from_at DESC, a.rowid DESC").bind(id)),
+    all(env.DB.prepare("SELECT m.id, m.project_id, m.label, m.cents, m.due, m.status, m.how, m.failed, m.paid_at FROM payments m JOIN projects p ON p.id = m.project_id WHERE p.client_id = ? ORDER BY m.created, m.rowid").bind(id))
   ]);
   return reply({
-    ok: true, owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
+    ok: true, stripe: stripeMode(env), owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
     people: who.map((p) => { const { seen, ...rest } = plain(p); return rest; }),
-    projects: projects.map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map((t) => t.need), papers: papers.filter((a) => a.project_id === p.id) }))
+    projects: projects.map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map((t) => t.need), papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
   });
 }
 
@@ -318,19 +334,20 @@ async function people(b, me, env, reply) {
 }
 
 async function showDesk(env, reply) {
-  const [clients, who, projects, ticks, papers, notes, wording] = await Promise.all([
+  const [clients, who, projects, ticks, papers, notes, money, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare("SELECT project_id, need, who, at FROM ticks")),
     all(env.DB.prepare("SELECT * FROM agreements WHERE status <> 'withdrawn' ORDER BY from_at DESC, rowid DESC")),
     all(env.DB.prepare("SELECT about, person_id, MAX(at) AS at FROM notes GROUP BY about, person_id")),
+    all(env.DB.prepare("SELECT id, project_id, label, cents, due, status, how, failed, paid_at FROM payments ORDER BY created, rowid")),
     env.DB.prepare("SELECT body FROM wording WHERE id = 'project'").first()
   ]);
   const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
-  return reply({ ok: true, wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
+  return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })) }))
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
   })) });
 }
 
@@ -380,6 +397,9 @@ async function saveProject(b, env, reply) {
 
 async function remove(b, env, reply) {
   const table = b.client ? "clients" : "projects", id = String(b.client || b.project || "");
+  // Close any checkout that's still open, so nobody can pay for something that's gone
+  const open = await all(env.DB.prepare(`SELECT session FROM payments WHERE status = 'due' AND session IS NOT NULL AND project_id IN (SELECT id FROM projects WHERE ${b.client ? "client_id" : "id"} = ?)`).bind(id));
+  for (const o of open) await stripe(env, `checkout/sessions/${o.session}/expire`, {}).catch(() => {});
   const r = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
   return r.meta.changes ? reply({ ok: true }) : reply({ ok: false }, 404);
 }
@@ -492,6 +512,161 @@ function signedMail(env, a, where, to, back) {
     text: `We’re both signed.\n\n${intro}\n\n---\n\n${fill(a.title, a.body.replace(/^# /gm, ""))}\n\n---\n\nSigned\n${record.join("\n")}\n\n---\n${foot.replace("<br>", "\n")}`,
     html: page("We’re both signed.", body, [], foot, `${a.title}, ${where.project}`)
   };
+}
+
+/* ---------- Payments ---------- */
+
+const stripeMode = (env) => (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ? "off" : /^[rs]k_live_/.test(env.STRIPE_SECRET_KEY) ? "live" : "test");
+const dollars = (cents) => "$" + (cents / 100).toLocaleString("en-US", cents % 100 ? { minimumFractionDigits: 2 } : {});
+
+/* Calls Stripe. A body means POST, sent the way Stripe wants it: a[b][0]=c */
+async function stripe(env, path, body, once) {
+  const form = new URLSearchParams();
+  const add = (k, v) => { if (v == null) return; if (typeof v === "object") for (const x in v) add(k ? `${k}[${x}]` : x, v[x]); else form.append(k, String(v)); };
+  if (body) add("", body);
+  const r = await fetch("https://api.stripe.com/v1/" + path, {
+    method: body ? "POST" : "GET", body: body ? form.toString() : undefined,
+    headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Stripe-Version": "2024-06-20", ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...(once ? { "Idempotency-Key": once } : {}) }
+  });
+  const d = await r.json();
+  if (!r.ok) { console.log("stripe", path.split("/")[0], r.status, d.error && d.error.code, d.error && d.error.message); throw new Error("stripe " + r.status); }
+  return d;
+}
+
+const MONEY = "SELECT m.*, p.title AS project, p.stage, p.client_id, c.name AS client FROM payments m JOIN projects p ON p.id = m.project_id JOIN clients c ON c.id = p.client_id WHERE m.id = ?";
+
+/* Opens Stripe's checkout for one payment. The amount always comes from the database, never from the page. */
+async function pay(b, me, request, env, reply) {
+  if (me.owner || me.role !== "lead") return reply({ ok: false }, 403);
+  if (stripeMode(env) === "off") return reply({ ok: false, off: true }, 503);
+  const m = await env.DB.prepare(MONEY).bind(String(b.payment || "")).first();
+  if (!m || m.client_id !== me.client_id) return reply({ ok: false }, 404);
+  if (m.status !== "due") return reply({ ok: false, done: true }, 409);
+  const signed = await env.DB.prepare("SELECT id FROM agreements WHERE project_id = ? AND status = 'signed' LIMIT 1").bind(m.project_id).first();
+  if (!signed || (m.due === "works" && STAGES.indexOf(m.stage) < 2)) return reply({ ok: false, early: true }, 409);
+  let turn = m.turn;
+  if (m.session) {
+    // One payment only ever has one open checkout, so two people can't both pay it.
+    const s = await stripe(env, "checkout/sessions/" + m.session);
+    if (s.status === "open") return reply({ ok: true, url: s.url });
+    if (s.status === "complete" && !m.failed) return reply({ ok: false, done: true }, 409);
+    turn = m.turn + 1;
+    await env.DB.prepare("UPDATE payments SET session = NULL, failed = NULL, turn = ? WHERE id = ? AND turn = ? AND status = 'due'").bind(turn, m.id, m.turn).run();
+  }
+  const page = request.headers.get("Origin") + "/client/project.html", tag = { payment: m.id, from: "radcrafters" };
+  const s = await stripe(env, "checkout/sessions", {
+    mode: "payment", client_reference_id: m.id, metadata: tag, payment_intent_data: { metadata: tag, description: `${m.project}: ${m.label}` },
+    line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: m.cents, product_data: { name: `${m.project}: ${m.label}` } } }],
+    success_url: `${page}?paid=${m.id}#agreement`, cancel_url: `${page}#agreement`
+  }, `radcrafters-${m.id}-${turn}`);
+  const kept = await env.DB.prepare("UPDATE payments SET session = ? WHERE id = ? AND status = 'due' AND turn = ?").bind(s.id, m.id, turn).run();
+  if (!kept.meta.changes) { await stripe(env, `checkout/sessions/${s.id}/expire`, {}).catch(() => {}); return reply({ ok: false, done: true }, 409); }
+  return reply({ ok: true, url: s.url });
+}
+
+/* When someone comes back from checkout, ask Stripe how it went instead of taking the page's word for it. */
+async function paid(b, me, env, ctx, reply) {
+  if (stripeMode(env) === "off") return reply({ ok: false, off: true }, 503);
+  const m = await env.DB.prepare(MONEY).bind(String(b.payment || "")).first();
+  if (!m || (!me.owner && m.client_id !== me.client_id)) return reply({ ok: false }, 404);
+  if (m.status === "due" && m.session && !m.failed) await settle(await stripe(env, "checkout/sessions/" + m.session), env, ctx);
+  return reply({ ok: true, now: (await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(m.id).first()).status });
+}
+
+/* Stripe's receipt links run out, so each click gets a new one. */
+async function receipt(b, me, env, reply) {
+  if (stripeMode(env) === "off") return reply({ ok: false, off: true }, 503);
+  const m = await env.DB.prepare(MONEY).bind(String(b.payment || "")).first();
+  if (!m || !m.intent || (!me.owner && m.client_id !== me.client_id)) return reply({ ok: false }, 404);
+  const i = await stripe(env, `payment_intents/${m.intent}?expand[]=latest_charge`), link = i.latest_charge && i.latest_charge.receipt_url;
+  return link ? reply({ ok: true, url: link }) : reply({ ok: false }, 404);
+}
+
+/* The one place an online payment becomes paid. Safe to run many times for the same checkout. */
+async function settle(s, env, ctx) {
+  const id = s.metadata && s.metadata.from === "radcrafters" && s.metadata.payment;
+  if (!id || s.status !== "complete") return;
+  const m = await env.DB.prepare(MONEY).bind(id).first();
+  const good = s.payment_status === "paid";
+  if (!m || s.id !== m.session || s.currency !== "usd" || s.amount_total !== m.cents) {
+    // Money that doesn't match anything still has to be seen by a person.
+    if (good && !(m && m.status === "paid" && m.intent === s.payment_intent)) ctx.waitUntil(word(env, "A payment needs a look", `${dollars(s.amount_total || 0)} came in through Stripe, but it doesn’t match a payment on your desk. It may be for something you removed. Please check it in Stripe.`));
+    return;
+  }
+  if (!good) {
+    const r = await env.DB.prepare("UPDATE payments SET status = 'processing', how = 'stripe', intent = ?, failed = NULL WHERE id = ? AND status = 'due' AND failed IS NULL").bind(s.payment_intent, id).run();
+    if (r.meta.changes) ctx.waitUntil(word(env, `${m.client} is paying by bank`, `${dollars(m.cents)} for ${m.project} (${m.label}) is on its way from their bank. It usually takes a few business days. I’ll write again when it clears.`));
+    return;
+  }
+  const r = await env.DB.prepare("UPDATE payments SET status = 'paid', how = 'stripe', intent = ?, paid_at = ?, failed = NULL WHERE id = ? AND status IN ('due', 'processing')").bind(s.payment_intent, Date.now(), id).run();
+  if (!r.meta.changes) return;
+  const opened = await openHandoff(env, m.project_id);
+  ctx.waitUntil(word(env, `${m.client} paid ${dollars(m.cents)}`, `That’s for ${m.project} (${m.label}).${opened ? " It was the last payment, so their handoff is open now." : ""}`));
+}
+
+/* Once it works and everything's paid, the handoff opens by itself. */
+async function openHandoff(env, project) {
+  const r = await env.DB.prepare("UPDATE projects SET stage = 'handoff' WHERE id = ?1 AND stage = 'try' AND EXISTS (SELECT 1 FROM payments WHERE project_id = ?1) AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND status IN ('due', 'processing'))").bind(project).run();
+  return !!r.meta.changes;
+}
+
+/* A short note to Shannon */
+const word = (env, title, text) => post(env, {
+  from: env.MAIL_FROM || FROM, to: [env.MAIL_TO || TO], subject: (stripeMode(env) === "test" ? "Test: " : "") + title,
+  text: `${title}\n\n${text}${stripeMode(env) === "test" ? "\n\nThis is a test. No real money moved." : ""}`,
+  html: page(title, p(esc(text), 16) + (stripeMode(env) === "test" ? p("<b>This is a test. No real money moved.</b>", 16) : ""), [], "From your client pages. The details are in Stripe.")
+});
+
+async function fromStripe(request, env, ctx, reply) {
+  if (stripeMode(env) === "off") return reply({ ok: false }, 503);
+  const raw = await request.text(), parts = (request.headers.get("Stripe-Signature") || "").split(",").map((x) => x.trim().split("="));
+  const t = (parts.find((x) => x[0] === "t") || [])[1], given = parts.filter((x) => x[0] === "v1").map((x) => x[1] || "");
+  if (!/^\d+$/.test(t || "") || Math.abs(Date.now() / 1000 - t) > 300) return reply({ ok: false }, 400);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.STRIPE_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  let real = false;
+  for (const g of given) if (/^[0-9a-f]{64}$/.test(g) && await crypto.subtle.verify("HMAC", key, Uint8Array.from(g.match(/../g), (x) => parseInt(x, 16)), new TextEncoder().encode(t + "." + raw))) real = true;
+  if (!real) return reply({ ok: false }, 400);
+  await tables(env);
+  const e = JSON.parse(raw), o = e.data && e.data.object;
+  if (!o || e.livemode !== (stripeMode(env) === "live")) return reply({ ok: true });
+  if (e.type === "checkout.session.completed" || e.type === "checkout.session.async_payment_succeeded") await settle(o, env, ctx);
+  if (e.type === "checkout.session.async_payment_failed" && o.metadata && o.metadata.from === "radcrafters") {
+    const r = await env.DB.prepare("UPDATE payments SET status = 'due', how = NULL, intent = NULL, failed = ? WHERE id = ? AND session = ? AND status IN ('due', 'processing') AND failed IS NULL").bind(Date.now(), String(o.metadata.payment || ""), o.id).run();
+    const m = r.meta.changes && await env.DB.prepare(MONEY).bind(o.metadata.payment).first();
+    if (m) ctx.waitUntil(word(env, `${m.client}’s bank payment didn’t go through`, `${dollars(m.cents)} for ${m.project} (${m.label}) didn’t clear. Their page is asking for it again, so you may want to write to them.`));
+  }
+  if (e.type === "charge.refunded" && o.refunded && o.payment_intent) await env.DB.prepare("UPDATE payments SET status = 'refunded' WHERE intent = ? AND status = 'paid'").bind(o.payment_intent).run();
+  return reply({ ok: true });
+}
+
+/* Shannon's side: set the price, take one off, or mark one paid that came in another way */
+async function deskPayment(b, env, ctx, reply) {
+  const cents = (v) => (Number.isInteger(v) && v >= 100 && v <= 5000000 ? v : 0);
+  if (b.act === "add") {
+    const list = (Array.isArray(b.payments) ? b.payments : []).slice(0, 12).map((x) => ({ label: line(x && x.label, 80), cents: cents(x && x.cents), due: x && x.due === "works" ? "works" : "now" }));
+    if (!list.length || list.some((x) => !x.label || !x.cents)) return reply({ ok: false }, 400);
+    if (!(await env.DB.prepare("SELECT id FROM projects WHERE id = ?").bind(String(b.project || "")).first())) return reply({ ok: false }, 404);
+    await env.DB.batch(list.map((x) => env.DB.prepare("INSERT INTO payments (id, project_id, label, cents, due, created) VALUES (?, ?, ?, ?, ?, ?)").bind(random(8), b.project, x.label, x.cents, x.due, Date.now())));
+    return reply({ ok: true });
+  }
+  const m = await env.DB.prepare(MONEY).bind(String(b.id || "")).first();
+  if (!m) return reply({ ok: false }, 404);
+  if (b.act === "unmark") {
+    const r = await env.DB.prepare("UPDATE payments SET status = 'due', how = NULL, paid_at = NULL WHERE id = ? AND status = 'paid' AND how = 'other'").bind(m.id).run();
+    return r.meta.changes ? reply({ ok: true }) : reply({ ok: false, late: true }, 409);
+  }
+  if ((b.act !== "remove" && b.act !== "mark") || m.status !== "due") return reply({ ok: false, late: true }, 409);
+  if (m.session && !m.failed && stripeMode(env) !== "off") {
+    // Close their checkout first. If it can't be closed because they've just paid, leave the payment alone.
+    const s = await stripe(env, "checkout/sessions/" + m.session);
+    if (s.status === "open") await stripe(env, `checkout/sessions/${m.session}/expire`, {});
+    if (s.status === "complete") { await settle(s, env, ctx); return reply({ ok: false, late: true }, 409); }
+  }
+  const r = b.act === "remove" ? await env.DB.prepare("DELETE FROM payments WHERE id = ? AND status = 'due'").bind(m.id).run()
+    : await env.DB.prepare("UPDATE payments SET status = 'paid', how = 'other', paid_at = ?, failed = NULL WHERE id = ? AND status = 'due'").bind(Date.now(), m.id).run();
+  if (!r.meta.changes) return reply({ ok: false, late: true }, 409);
+  const opened = b.act === "mark" && await openHandoff(env, m.project_id);
+  return reply({ ok: true, opened });
 }
 
 /* ---------- Short notes that bring someone to their page ---------- */

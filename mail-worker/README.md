@@ -26,4 +26,11 @@
 - Kept with each signature: the typed name, email, time, internet address, browser and the exact statement they agreed to. Both sides are emailed a full copy.
 - Nothing here can edit an agreement once it's made. Removing a project or client does delete its agreements, so keep the emailed copies.
 
+## How payments work
+- Needs two more secrets: `STRIPE_SECRET_KEY` (a restricted key: write access to Checkout Sessions, read access to PaymentIntents and Charges) and `STRIPE_WEBHOOK_SECRET`. Test keys put everything in test mode, and the pages say so.
+- In Stripe, send events to `https://api.radcrafters.com/stripe`: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`.
+- Prices come from the database, never from the page. Each payment has one open checkout at a time, so it can't be paid twice.
+- A payment only becomes paid when Stripe says so, by signed message or by asking Stripe directly.
+- When a project is at "Your turn" and everything is paid, the handoff opens by itself.
+
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).

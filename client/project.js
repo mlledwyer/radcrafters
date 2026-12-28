@@ -2,7 +2,7 @@
 (() => {
   const app = document.getElementById('app'), ME = 'shannon@radcrafters.com';
   const asked = new URLSearchParams(location.search).get('client');
-  let d = null, which = 0;
+  let d = null, which = 0, checking = new URLSearchParams(location.search).get('paid');
 
   const TABS = [
     { id: 'agreement', name: 'Agreement and payments', from: 0, locked: '' },
@@ -25,8 +25,47 @@
       sec('The short version', rows.length ? el('dl', { class: 'deal' }, rows.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))) : el('p', { text: 'I’m still writing this up. I’ll let you know when it’s ready.' })),
       open ? signing(p, open) : null,
       done.length ? sec('Signed', done.map((a) => [el('p', { text: `${a.title}. Signed by ${a.signed_name} on ${day(a.signed_at)}. This is the one that counts.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, d.client.name)), el('p', {}, printer(a, d.client.name, p.title))])) : null,
+      p.payments.length ? payments(p, at, !!done.length) : null,
       el('section', { class: 'part' }, el('h2', { text: 'Who can sign in' }), peopleList(d.people, { me: d.me && d.me.id, client: d.client.id, edit: !d.owner && d.me.role === 'lead', reload: get }))
     ];
+  }
+
+  /* What's owed and what's paid. The button goes to Stripe's own checkout, so card numbers never touch this site. */
+  function payments(p, at, signed) {
+    const lead = !d.owner && d.me.role === 'lead', whose = d.people.filter((x) => x.role === 'lead').map((x) => x.name).join(' or ');
+    const box = el('section', { class: 'part', id: 'pay' }, el('h2', { text: 'Payments' }));
+    if (d.stripe === 'test') box.append(el('p', { class: 'strip2', text: 'Test mode. No real money moves.' }));
+    box.append(el('ul', { class: 'pays' }, p.payments.map((m) => {
+      const early = m.due === 'works' && at < 2, words = m.status === 'paid' ? 'Paid ' + day(m.paid_at) : m.status === 'refunded' ? 'Refunded' : m.status === 'processing' ? 'On its way from your bank. This usually takes a few business days.' : early ? 'Due when it works' : !signed ? 'Sign first, then pay' : 'Ready to pay';
+      const btn = m.status === 'due' && !early && signed && lead && d.stripe && d.stripe !== 'off' ? el('button', { type: 'button', class: 'act', text: 'Pay ' + dollars(m.cents), onclick: async () => {
+        btn.disabled = true; btn.textContent = 'One second';
+        const r = await call('/pay', { payment: m.id });
+        if (r.ok && /^https:\/\//.test(r.url)) { location.href = r.url; return; }
+        btn.disabled = false; btn.textContent = 'Pay ' + dollars(m.cents);
+        if (gone(r)) return;
+        if (r.done) { checking = m.id; check(); } else note(r.off ? 'Online payment isn’t switched on yet. I’ll send you the details.' : OOPS);
+      } }) : null;
+      return el('li', {}, el('div', {}, el('b', { text: m.label }), el('span', { text: words }), m.failed && m.status === 'due' ? el('span', { class: 'hot', text: 'Your bank payment didn’t go through. Please try again, or write to me.' }) : null), el('strong', { text: dollars(m.cents) }),
+        el('div', { class: 'end' }, btn, (m.status === 'paid' || m.status === 'refunded') && m.how === 'stripe' ? el('button', { type: 'button', class: 'plain', text: 'See the receipt', onclick: () => openReceipt(m.id) }) : null));
+    })));
+    const due = p.payments.some((m) => m.status === 'due');
+    if (due && !lead) box.append(el('p', { class: 'fine', text: whose + ' can pay this.' }));
+    else if (due) box.append(el('p', { class: 'fine', text: 'You’ll pay on Stripe’s secure page. I never see your card or bank number.' }));
+    return box;
+  }
+
+  /* Back from checkout: wait for Stripe to confirm, then say so */
+  async function check() {
+    const id = checking; checking = null;
+    history.replaceState(null, '', location.pathname + (asked ? '?client=' + encodeURIComponent(asked) : '') + '#agreement');
+    note('Checking your payment.');
+    for (let i = 0; i < 6; i++) {
+      const r = await call('/paid', { payment: id });
+      if (gone(r)) return;
+      if (r.ok && r.now !== 'due') { await get(); note(r.now === 'processing' ? 'Thank you. It’s on its way from your bank.' : 'Paid. Thank you.'); return; }
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+    await get(); note('It isn’t showing as paid yet. If you did pay, this page will catch up by itself.');
   }
 
   /* The full agreement, then the signature. Only people who can sign for the business get the form. */
@@ -108,9 +147,10 @@
     if (gone(r)) return;
     if (r.ok && !r.client) return location.replace('desk.html');
     if (!r.ok) return stuck();
-    r.projects.forEach((p) => { p.papers = p.papers || []; });
+    r.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; });
     d = r;
-    try { draw(); } catch (e) { console.error(e); stuck(); }
+    try { draw(); } catch (e) { console.error(e); stuck(); return; }
+    if (checking) check();
   }
   addEventListener('hashchange', () => { if (d) { draw(); scrollTo(0, 0); } });
   get();

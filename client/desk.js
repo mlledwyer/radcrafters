@@ -2,7 +2,7 @@
 (() => {
   const app = document.getElementById('app');
   document.getElementById('who').textContent = 'Your desk';
-  let clients = [], open = null, unsaved = false, wording = '', own = false, justSigned = '';
+  let clients = [], open = null, unsaved = false, wording = '', own = false, stripe = '', justSigned = '';
   addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
 
   const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true', 'data-bwignore': true, ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
@@ -95,6 +95,37 @@
     return box;
   }
 
+  /* What they owe for one project */
+  function money(c, p) {
+    const box = el('div', { class: 'papers' }, el('h4', { text: 'Payments' }));
+    if (stripe === 'off') box.append(el('p', { text: 'Stripe isn’t connected yet, so they’ll see these but can’t pay online.' }));
+    if (stripe === 'test') box.append(el('p', { class: 'strip2', text: 'Stripe is in test mode. No real money moves.' }));
+    const act = async (body, done) => {
+      if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return;
+      const r = await call('/desk/payment', body);
+      if (r.ok) { unsaved = false; await get(); note(r.opened ? 'Marked paid. That was the last one, so their handoff is open.' : done); }
+      else if (gone(r)) return;
+      else if (r.late) { unsaved = false; await get(); note('That one just changed. Here’s where it is now.'); }
+      else note(OOPS);
+    };
+    const WORDS = { paid: (m) => 'Paid ' + day(m.paid_at) + (m.how === 'other' ? ', marked by you' : ''), processing: () => 'On its way from their bank', refunded: () => 'Refunded', due: (m) => (m.failed ? 'Bank payment didn’t go through. ' : '') + (m.due === 'works' ? 'Asks for it at “3. Your turn”' : 'Asks for it once they’ve signed') };
+    if (p.payments.length) box.append(el('ul', { class: 'pays' }, p.payments.map((m) => el('li', {}, el('div', {}, el('b', { text: m.label }), el('span', { text: WORDS[m.status](m) })), el('strong', { text: dollars(m.cents) }),
+      el('div', { class: 'acts' }, m.status === 'due' ? [sure('Mark as paid', 'Yes, they paid another way', () => act({ act: 'mark', id: m.id }, 'Marked paid.')), sure('Remove', 'Yes, remove', () => act({ act: 'remove', id: m.id }, 'Removed.'))] : m.how === 'other' && m.status === 'paid' ? sure('Undo', 'Yes, it’s not paid', () => act({ act: 'unmark', id: m.id }, 'Back to unpaid.')) : m.how === 'stripe' && m.status !== 'processing' ? el('button', { type: 'button', class: 'plain', text: 'Receipt', onclick: () => openReceipt(m.id) }) : null)))));
+    const first = !p.payments.length, amount = input(first ? 'Total price' : 'How much', '', { inputmode: 'decimal', maxlength: 12, placeholder: '2,500' }), label = first ? null : input('What it’s for', '', { maxlength: 80 });
+    const split = el('select', {}, (first ? [['half', 'Half once they sign, half when it works'], ['now', 'All of it once they sign'], ['works', 'All of it when it works']] : [['now', 'Once they’ve signed'], ['works', 'When it works']]).map(([v, t]) => el('option', { value: v, text: t })));
+    const err = el('p', { class: 'err', role: 'alert' });
+    const form = el('form', { class: 'fill', autocomplete: 'off', novalidate: true, onsubmit: (e) => {
+      e.preventDefault(); err.textContent = '';
+      const raw = amount.i.value.replace(/[$,\s]/g, ''), cents = /^\d+(\.\d{1,2})?$/.test(raw) ? Math.round(raw * 100) : 0;
+      if (cents < 100 || cents > 5000000 || (split.value === 'half' && cents < 200)) { err.textContent = 'Type an amount between $1 and $50,000, like 2,500.'; return; }
+      if (label && !label.i.value.trim()) { err.textContent = 'Say what it’s for.'; return; }
+      const half = Math.ceil(cents / 2), v = split.value;
+      act({ act: 'add', project: p.id, payments: first ? (v === 'half' ? [{ label: 'First half', cents: half, due: 'now' }, { label: 'Last half', cents: cents - half, due: 'works' }] : [{ label: 'Full price', cents, due: v }]) : [{ label: label.i.value, cents, due: v }] }, 'Added.');
+    } }, label ? label.box : null, amount.box, el('label', {}, first ? 'How it’s split' : 'When to ask for it', split), err, el('button', { class: 'act', text: first ? 'Set the price' : 'Add it' }));
+    box.append(first ? form : el('details', { class: 'more' }, el('summary', { text: 'Add another payment' }), form));
+    return box;
+  }
+
   function standard() {
     const w = input('Your standard project agreement', wording, { rows: 24, maxlength: 40000 }), err = el('p', { class: 'err', role: 'alert' });
     return el('section', { class: 'part' }, el('details', { class: 'more' }, el('summary', { text: 'Your standard agreement' }), el('form', { class: 'signs', oninput: () => { unsaved = true; }, onsubmit: async (e) => {
@@ -115,7 +146,7 @@
     } }, el('b', { text: x.name }), el('span', { text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))))) : null;
     const one = c ? el('section', { class: 'part', id: 'client' }, el('h2', { text: c.name }), el('p', {}, el('a', { href: 'project.html?client=' + c.id, text: 'See what they see' })),
       el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
-      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), wording ? papers(c, p) : null]),
+      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), wording ? papers(c, p) : null, stripe ? money(c, p) : null]),
       el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
     app.replaceChildren(...[top, el('section', { class: 'part' }, adder()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
@@ -125,7 +156,7 @@
     if (gone(r)) return;
     if (r.status === 403) return location.replace('project.html');
     if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
-    clients = r.clients; wording = r.wording; own = r.own; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; })); draw();
+    clients = r.clients; wording = r.wording; own = r.own; stripe = r.stripe; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; })); draw();
   }
   get();
 })();

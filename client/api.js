@@ -61,6 +61,15 @@ if (outButton) outButton.addEventListener('click', async () => {
 const gone = (r) => { if (r.status === 401) { location.replace('./'); return true; } return false; };
 
 const day = (t) => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+const dollars = (cents) => '$' + (cents / 100).toLocaleString('en-US', cents % 100 ? { minimumFractionDigits: 2 } : {});
+/* Opens Stripe's receipt. The tab opens first, so browsers don't block it. */
+async function openReceipt(id) {
+  const tab = window.open('', '_blank');
+  const r = await call('/receipt', { payment: id });
+  if (r.ok && /^https:\/\//.test(r.url)) { if (tab) { tab.opener = null; tab.location = r.url; } else location.href = r.url; return; }
+  if (tab) tab.close();
+  if (!gone(r)) note('I couldn’t get that receipt. Please try again.');
+}
 /* An agreement's words, with both signatures. "# " starts a heading. */
 function paper(a, client) {
   const words = a.body.split(/\n{2,}/).flatMap((part) => {
