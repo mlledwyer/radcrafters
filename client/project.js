@@ -102,12 +102,15 @@
       nav, el('section', { class: 'hero' }, el('p', { class: 'eyebrow', text: p.title }), el('h1', { text: title }), el('p', { text: intro })), ...parts].filter(Boolean));
     document.title = p.title + ': Radcrafters';
   }
+  const stuck = () => app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', { text: 'Your project is fine. Try again, and if it still won’t load, write to me.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: () => location.reload() }))));
   async function get() {
     const r = await call('/me' + (asked ? '?client=' + encodeURIComponent(asked) : ''));
     if (gone(r)) return;
     if (r.ok && !r.client) return location.replace('desk.html');
-    if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', { text: 'It’s probably the connection. Your project is fine.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
-    d = r; draw();
+    if (!r.ok) return stuck();
+    r.projects.forEach((p) => { p.papers = p.papers || []; });
+    d = r;
+    try { draw(); } catch (e) { console.error(e); stuck(); }
   }
   addEventListener('hashchange', () => { if (d) { draw(); scrollTo(0, 0); } });
   get();

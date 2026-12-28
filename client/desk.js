@@ -112,17 +112,17 @@
     } }, el('b', { text: x.name }), el('span', { text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))))) : null;
     const one = c ? el('section', { class: 'part', id: 'client' }, el('h2', { text: c.name }), el('p', {}, el('a', { href: 'project.html?client=' + c.id, text: 'See what they see' })),
       el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
-      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), papers(c, p)]),
+      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), wording ? papers(c, p) : null]),
       el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
-    app.replaceChildren(...[top, el('section', { class: 'part' }, adder()), list, one, clients.length ? standard() : null].filter(Boolean));
+    app.replaceChildren(...[top, el('section', { class: 'part' }, adder()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
   }
   async function get() {
     const r = await call('/desk');
     if (gone(r)) return;
     if (r.status === 403) return location.replace('project.html');
     if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
-    clients = r.clients; wording = r.wording; own = r.own; draw();
+    clients = r.clients; wording = r.wording; own = r.own; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; })); draw();
   }
   get();
 })();
