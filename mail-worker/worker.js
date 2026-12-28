@@ -3,7 +3,7 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /leave /tick /people /sign      GET /me
+//      POST /code /enter /leave /tick /people /sign /tell      GET /me
 //      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording      GET /desk     (Shannon only)
 // GET /health shows what's connected.
 // Secrets (set in Cloudflare, never in this file): RESEND_API_KEY, TURNSTILE_SECRET
@@ -30,7 +30,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), version: 5 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), version: 6 });
     if (!ALLOWED.includes(origin)) return reply({ ok: false }, 403);
     try {
       if (url.pathname === "/send" && request.method === "POST") return await send(request, env, ctx, reply);
@@ -137,6 +137,8 @@ const TABLES = [
   // Nothing in this Worker can change an agreement's words after it's made. Signing only fills in the empty half.
   "CREATE TABLE IF NOT EXISTS agreements (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, status TEXT NOT NULL, from_name TEXT NOT NULL, from_at INTEGER NOT NULL, consent TEXT NOT NULL, signed_name TEXT, signed_email TEXT, signed_at INTEGER, signed_ip TEXT, signed_agent TEXT)",
   "CREATE TABLE IF NOT EXISTS wording (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS notes (about TEXT NOT NULL, person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, at INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS notes_person ON notes (person_id, about)",
   "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
   "CREATE INDEX IF NOT EXISTS codes_email ON codes (email, created)",
   "CREATE INDEX IF NOT EXISTS codes_ip ON codes (ip, created)",
@@ -192,6 +194,7 @@ async function portal(url, request, env, ctx, reply) {
   if (get && path === "/me") return showClient(url, me, env, reply);
   if (!get && path === "/tick") return tick(b, me, env, reply);
   if (!get && path === "/people") return people(b, me, env, reply);
+  if (!get && path === "/tell") return tell(b, me, request, env, reply);
   if (!get && path === "/sign") return sign(b, me, request, env, ctx, reply);
   if (path.startsWith("/desk")) {
     if (!me.owner) return reply({ ok: false }, 403);
@@ -315,17 +318,19 @@ async function people(b, me, env, reply) {
 }
 
 async function showDesk(env, reply) {
-  const [clients, who, projects, ticks, papers, wording] = await Promise.all([
+  const [clients, who, projects, ticks, papers, notes, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare("SELECT project_id, need, who, at FROM ticks")),
     all(env.DB.prepare("SELECT * FROM agreements WHERE status <> 'withdrawn' ORDER BY from_at DESC, rowid DESC")),
+    all(env.DB.prepare("SELECT about, person_id, MAX(at) AS at FROM notes GROUP BY about, person_id")),
     env.DB.prepare("SELECT body FROM wording WHERE id = 'project'").first()
   ]);
+  const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
   return reply({ ok: true, wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
-    ...c, people: who.filter((p) => p.client_id === c.id).map(plain),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id) }))
+    ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })) }))
   })) });
 }
 
@@ -487,6 +492,44 @@ function signedMail(env, a, where, to, back) {
     text: `We’re both signed.\n\n${intro}\n\n---\n\n${fill(a.title, a.body.replace(/^# /gm, ""))}\n\n---\n\nSigned\n${record.join("\n")}\n\n---\n${foot.replace("<br>", "\n")}`,
     html: page("We’re both signed.", body, [], foot, `${a.title}, ${where.project}`)
   };
+}
+
+/* ---------- Short notes that bring someone to their page ---------- */
+
+/* Sends "your page is ready" to one person, or "your agreement is ready" to everyone who can sign it.
+   With look: true it sends nothing and hands back the exact words, so they can be read first. */
+async function tell(b, me, request, env, reply) {
+  if (me.role !== "lead") return reply({ ok: false }, 403);
+  const site = request.headers.get("Origin") + "/client/";
+  let people, about, words;
+  if (b.agreement) {
+    if (!me.owner) return reply({ ok: false }, 403);
+    const a = await env.DB.prepare("SELECT a.id, p.title, p.client_id FROM agreements a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND a.status = 'sent'").bind(String(b.agreement)).first();
+    if (!a) return reply({ ok: false, late: true }, 409);
+    people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(a.client_id));
+    about = a.id;
+    words = { subject: `Your agreement is ready: ${a.title}`, title: "It’s ready when you are.", lines: [`The agreement for ${a.title} is on your project page. It’s everything we talked about, in writing.`, "Take your time with it. If anything looks off, reply to this email and I’ll fix it before you sign."], button: "Read it and sign" };
+  } else {
+    people = await all(env.DB.prepare("SELECT p.id, p.name, p.email, c.name AS client FROM people p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND (?2 = '' OR p.client_id = ?2)").bind(String(b.person || ""), me.owner ? "" : me.client_id));
+    about = "invite";
+    words = { subject: "Your project page is ready", title: "Your project has a home.", lines: [`${me.owner ? "" : `${me.name} added you. `}Everything for ${people[0] ? people[0].client : ""} is in one place: what we agreed, what’s happening now, and what’s yours when it’s done.`], button: "Go to your page" };
+  }
+  if (!people.length) return reply({ ok: false }, 404);
+  const text = (name) => `Hi ${name.split(" ")[0]},\n\n${words.lines.join("\n\n")}\n\n${words.button}:\n${site}\n\nSign in with this email address. I’ll send you a six-digit code, so there’s no password to remember.\n\nShannon`;
+  if (b.look) return reply({ ok: true, to: people.map((x) => x.name + ", " + x.email), subject: words.subject, text: text(people[0].name) });
+
+  const now = Date.now();
+  let sent = 0, held = 0;
+  for (const x of people) {
+    // Three a day for each person is plenty. Counting and saving happen together, so double clicks can't get past it.
+    const row = await env.DB.prepare("INSERT INTO notes (about, person_id, at) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM notes WHERE about = ?1 AND person_id = ?2 AND at > ?3 - 86400000) < 3").bind(about, x.id, now).run();
+    if (!row.meta.changes) { held++; continue; }
+    const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0 28px"><tr><td bgcolor="#39FF14" style="background-color:#39FF14"><a href="${esc(site)}" style="display:inline-block;padding:18px 26px;font:700 20px/1.2 ${SANS};letter-spacing:-.4px;color:#0C1618;text-decoration:none">${esc(words.button)}</a></td></tr></table>`;
+    const body = p(esc(`Hi ${x.name.split(" ")[0]},`), 16) + words.lines.map((t) => p(esc(t), 16)).join("") + button + p("Sign in with this email address. I’ll send you a six-digit code, so there’s no password to remember.", 16);
+    const ok = await post(env, { from: env.MAIL_FROM || FROM, to: [x.email], reply_to: env.MAIL_TO || TO, subject: words.subject, text: text(x.name), html: page(words.title, body, [], "Questions? Just reply. It comes straight to me.<br>Shannon, Radcrafters LLC, Long Beach, California", words.lines[0]) });
+    if (ok) sent++; else await env.DB.prepare("DELETE FROM notes WHERE about = ? AND person_id = ? AND at = ?").bind(about, x.id, now).run();
+  }
+  return sent ? reply({ ok: true, sent }) : held ? reply({ ok: false, wait: true }, 429) : reply({ ok: false }, 502);
 }
 
 function codeMail(env, to, code) {

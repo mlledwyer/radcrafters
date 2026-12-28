@@ -2,7 +2,7 @@
 (() => {
   const app = document.getElementById('app');
   document.getElementById('who').textContent = 'Your desk';
-  let clients = [], open = null, unsaved = false, wording = '', own = false;
+  let clients = [], open = null, unsaved = false, wording = '', own = false, justSigned = '';
   addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
 
   const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true', 'data-bwignore': true, ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
@@ -16,7 +16,7 @@
       if (!v.name || !v.title || !v.person) { err.textContent = 'Please fill in all four.'; return; }
       if (!/^\S+@\S+\.\S+$/.test(v.email)) { err.textContent = 'That email doesn’t look quite right.'; return; }
       const r = await call('/desk/client', v);
-      if (r.ok) { open = r.id; await get(); note('Added. They can sign in now, but they won’t get an email until you send them the link.'); }
+      if (r.ok) { open = r.id; await get(); note('Added. They can sign in now. Email them the link when you’re ready.'); }
       else if (!gone(r)) err.textContent = r.taken ? 'That email is already set up for a client.' : OOPS;
     } }, f.name.box, f.title.box, f.person.box, f.email.box, err, el('button', { class: 'act', text: 'Add them' })));
   }
@@ -63,13 +63,16 @@
 
   /* The agreement for one project: write it up, sign it, put it on their page */
   function papers(c, p) {
-    const sent = p.papers.find((a) => a.status === 'sent'), signed = p.papers.filter((a) => a.status === 'signed'), lead = c.people.find((x) => x.role === 'lead');
+    const sent = p.papers.find((a) => a.status === 'sent'), signed = p.papers.filter((a) => a.status === 'signed');
     const box = el('div', { class: 'papers' }, el('h4', { text: 'The agreement to sign' }));
     signed.forEach((a) => box.append(el('p', {}, el('b', { text: 'Signed by ' + a.signed_name }), `, ${day(a.signed_at)}, from ${a.signed_email}.`), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, c.name), el('p', { class: 'keep fine', text: `Signed from ${a.signed_ip || 'an unknown address'}\n${a.signed_agent}\nFingerprint: ${a.hash}` })), el('p', {}, printer(a, c.name, p.title))));
     if (sent) {
-      box.append(el('p', { text: `On their page since ${day(sent.from_at)}. Not signed yet.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(sent, c.name)), el('div', { class: 'acts' },
-        lead ? el('a', { href: writeTo(lead.email, 'The agreement for ' + p.title, `Hi ${lead.name.split(' ')[0]},\n\nThe agreement is ready for you. It’s everything we talked about, in writing. You can read it and sign it on your project page:\n\n${location.origin}/client/\n\nIf anything looks off, tell me and I’ll fix it before you sign.\n\n`), text: 'Tell them it’s ready' }) : null,
-        sure('Take it back', 'Yes, take it back', async () => { const r = await call('/desk/withdraw', { id: sent.id }); if (r.ok || r.late) { await get(); note(r.ok ? 'It’s off their page.' : 'They signed it before you could take it back.'); } else if (!gone(r)) note(OOPS); })));
+      const mail = mailer(sent.told ? 'Email them again' : 'Email them that it’s ready', { agreement: sent.id }, get);
+      box.append(el('p', { text: `On their page since ${day(sent.from_at)}. Not signed yet.${sent.told ? ' Emailed ' + day(sent.told) + '.' : ''}` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(sent, c.name)), el('div', { class: 'acts' },
+        mail.b,
+        sure('Take it back', 'Yes, take it back', async () => { const r = await call('/desk/withdraw', { id: sent.id }); if (r.ok || r.late) { await get(); note(r.ok ? 'It’s off their page.' : 'They signed it before you could take it back.'); } else if (!gone(r)) note(OOPS); })), mail.spot);
+      /* Right after signing, the email is ready to look over and send */
+      if (justSigned === p.id) { justSigned = ''; mail.b.click(); }
       return box;
     }
     const spot = el('div', {}), start = el('button', { type: 'button', class: signed.length ? 'plain' : 'act', text: signed.length ? 'Write up another one' : 'Write it up', onclick: () => {
@@ -84,7 +87,7 @@
         e.preventDefault(); err.textContent = '';
         if (!ok.checked) { err.textContent = 'Please check the box first.'; return; }
         const r = await call('/desk/agreement', { project: p.id, title: title.i.value, body: body.i.value, name: name.i.value, agree: true });
-        if (r.ok) { unsaved = false; await get(); note('Signed by you, and on their page. They won’t get an email until you tell them it’s ready.'); }
+        if (r.ok) { unsaved = false; justSigned = p.id; await get(); note('Signed by you, and on their page.'); }
         else if (!gone(r)) err.textContent = r.blanks ? 'There’s still a blank to fill in. Look for words in {curly brackets}.' : r.status === 400 ? 'It needs a title, the words and your full name.' : OOPS;
       } }, title.box, body.box, el('p', { class: 'fine', text: 'A line that starts with # becomes a heading.' }), el('label', { class: 'tick' }, ok, el('span', { text: 'I’ve read this and I’m signing it for Radcrafters LLC.' })), name.box, err, el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Sign it and put it on their page' }), el('button', { type: 'button', class: 'plain', text: 'Never mind', onclick: () => { unsaved = false; spot.replaceChildren(); start.hidden = false; } }))));
     } });
