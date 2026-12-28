@@ -1,9 +1,11 @@
 /* Look B: the original layout. Every dividing line becomes the gap between rounded boxes. */
-.bx{--gap:6px;--r:12px;--lift:#0C1618;background:var(--ink);padding:10px;display:flex;flex-direction:column;gap:var(--gap)}
+.bx{--gap:6px;--r:12px;background:var(--ink);padding:10px;display:flex;flex-direction:column;gap:var(--gap)}
 .bx main{display:flex;flex-direction:column;gap:var(--gap)}
 .bx main>*{border:0;border-radius:var(--r);background:var(--bg);overflow:hidden}
-.bx main>.work{background:var(--lift)}
-.bx .work .grid{border-radius:8px;overflow:hidden}.bx .grid div{background:var(--lift)}
+/* Always the reverse of the current mode, so it matches the page background */
+.bx main>.work{background:var(--ink);color:var(--bg)}
+.bx .work .grid{border-radius:8px;overflow:hidden;background:var(--bg);border-color:var(--bg)}.bx .grid div{background:var(--ink)}
+[data-theme=dark] .bx .grid p{color:#3A484B}[data-theme=dark] .bx .grid .t{color:#C92A12}
 .bx .panel,.bx .chat{border-radius:var(--r)}
 [data-theme=dark] .bx .panel,[data-theme=dark] .bx .chat{border-color:#F3F6F6}
 
