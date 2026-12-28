@@ -172,8 +172,8 @@ button{cursor:pointer}
 .logo em{display:inline-block;width:0;overflow:hidden;vertical-align:top;white-space:pre;font-style:normal;color:var(--red)}
 @keyframes blink{50%{opacity:0}}
 @keyframes blink2{50%{opacity:0}}
-@media(hover:hover){.logo:hover em{width:calc(3ch - .15em);transition:width .54s steps(3,end) .12s}.logo:hover i{animation:blink2 1.15s step-end .8s infinite}}
-a:focus-visible .logo em{width:calc(3ch - .15em);transition:width .54s steps(3,end) .12s}
+@media(hover:hover){.logo:hover em{width:calc(var(--n,3)*(1ch - .05em));transition:width calc(var(--n,3)*.065s) steps(var(--n,3),end) .12s}.logo:hover i{animation:blink2 1.15s step-end 1.3s infinite}}
+a:focus-visible .logo em{width:calc(var(--n,3)*(1ch - .05em));transition:width calc(var(--n,3)*.065s) steps(var(--n,3),end) .12s}
 @media(prefers-reduced-motion:reduce){.logo i,.logo:hover i{animation:none}.logo em{transition:none!important}}
 
 /* about and problem pages */
@@ -202,3 +202,14 @@ a:focus-visible .logo em{width:calc(3ch - .15em);transition:width .54s steps(3,e
 .text{font-size:20px;line-height:1.6}.text>*{max-width:36em}
 .home .text p{margin-bottom:22px}.home .text h2{margin:56px 0 20px;max-width:16em;font-size:38px;line-height:1.05;max-width:18.9em}
 @media(max-width:640px){.text{font-size:18px}.home .text h2{margin-top:44px;font-size:30px}}
+
+/* clocks beside the five questions */
+.clock{max-width:440px;margin-top:36px}
+.clock dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin:0 0 14px}
+.clock dl div{padding:14px 18px 16px;border:3px solid var(--ink);border-radius:10px}
+.clock dt{font:400 14px/1.4 var(--mono)}.clock dd{margin:4px 0 0;font-weight:700;font-size:32px;line-height:1;letter-spacing:-.04em;white-space:nowrap}
+.home .clock p{font:400 15px/1.55 var(--mono)}
+.logo em{padding-bottom:.3em;margin-bottom:-.3em}
+/* no room for the greeting beside the menu at these widths */
+@media(min-width:701px) and (max-width:1060px){.bx .logo:hover em{width:0}}
+@media(min-width:701px) and (max-width:930px){.home:not(.door) .logo:hover em{width:calc(var(--n,3)*(1ch - .05em))}}
