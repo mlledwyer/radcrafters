@@ -9,4 +9,4 @@
 
 `/health` shows whether both secrets are set. Never put a secret in this repository.
 
-Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Radcrafters <hello@radcrafters.com>`).
+Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).

@@ -8,7 +8,7 @@
 
 const ALLOWED = ["https://new.radcrafters.com", "https://radcrafters.com", "https://www.radcrafters.com"];
 const TO = "shannon@radcrafters.com";
-const FROM = "Radcrafters <hello@radcrafters.com>";
+const FROM = "Shannon at Radcrafters <shannon@radcrafters.com>";
 
 export default {
   async fetch(request, env, ctx) {
@@ -22,7 +22,7 @@ export default {
     };
     const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, version: 2 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, version: 3 });
     if (url.pathname !== "/send" || request.method !== "POST") return reply({ ok: false }, 404);
     if (!ALLOWED.includes(origin)) return reply({ ok: false }, 403);
     try { return await send(request, env, ctx, reply); }
