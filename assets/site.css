@@ -136,3 +136,4 @@ button{cursor:pointer}
 .chat{height:760px;padding:20px 18px;margin:0 -8px}.picks button{font-size:15px;padding:6px 12px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.mq{animation:none}}
+.line input:focus-visible{outline:none}.line:focus-within{outline:3px solid #FF9A85;outline-offset:3px}
