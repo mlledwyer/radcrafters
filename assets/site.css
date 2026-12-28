@@ -175,3 +175,20 @@ button{cursor:pointer}
 @media(hover:hover){.logo:hover em{width:calc(3ch - .15em);transition:width .54s steps(3,end) .12s}.logo:hover i{animation:blink2 1.15s step-end .8s infinite}}
 a:focus-visible .logo em{width:calc(3ch - .15em);transition:width .54s steps(3,end) .12s}
 @media(prefers-reduced-motion:reduce){.logo i,.logo:hover i{animation:none}.logo em{transition:none!important}}
+
+/* about and problem pages */
+.page .hero{padding:72px var(--pad) 88px}
+.page .hero h1{max-width:12em;font-size:clamp(46px,8.4vw,120px)}
+.page .hero p{max-width:760px}
+.duo{display:flex;flex-wrap:wrap;gap:28px 64px}.duo>h2{flex:1 1 280px}.duo>div{flex:2 1 460px;min-width:0;font-size:20px;line-height:1.55}
+.home .duo p{max-width:38em}.home .duo p+p,.home .duo ul+p{margin-top:20px}
+.dots{margin:20px 0 0;padding:0;list-style:none}.dots li{position:relative;padding:10px 0 10px 32px}
+.dots li:before{content:"";position:absolute;left:0;top:14px;width:12px;height:22px;background:var(--mark)}
+.rows{margin:0}.rows div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:4px 32px;padding:18px 0;border-bottom:2px solid var(--ink)}
+.rows div:first-child{padding-top:0}.rows div:last-child{border:0;padding-bottom:0}.rows dt{font-weight:700}.rows dd{margin:0}
+.page .grid h3 a{color:inherit}.home .page .grid p,.page .grid p{margin:0!important}
+.band{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px 48px;padding:56px var(--pad);color:var(--on)}
+.bx main>.band{background:var(--btn)}
+.home .band h2{font-weight:700;font-size:clamp(38px,5.6vw,76px);line-height:.95;letter-spacing:-.05em}
+.band a,.band a:hover{display:flex;align-items:center;min-height:64px;padding:0 28px;background:#0C1618;color:#fff;font-weight:700;font-size:22px;text-decoration:none}
+@media(max-width:640px){.page .hero{padding:44px 20px 56px}.duo>div{flex-basis:100%;font-size:18px}.rows div{grid-template-columns:minmax(0,1fr)}.band{padding:44px 20px}}
