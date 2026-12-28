@@ -213,3 +213,10 @@ a:focus-visible .logo em{width:calc(var(--n,3)*(1ch - .05em));transition:width c
 /* no room for the greeting beside the menu at these widths */
 @media(min-width:701px) and (max-width:1060px){.bx .logo:hover em{width:0}}
 @media(min-width:701px) and (max-width:930px){.home:not(.door) .logo:hover em{width:calc(var(--n,3)*(1ch - .05em))}}
+
+/* what people already use */
+.kit ul{display:flex;flex-wrap:wrap;gap:6px;margin:40px 0 32px;padding:0;list-style:none}
+.kit li a{display:block;padding:14px 24px 16px;border:3px solid var(--ink);border-radius:10px;color:var(--ink);font-weight:700;font-size:clamp(22px,2.7vw,36px);line-height:1.1;letter-spacing:-.035em;text-decoration:none}
+.kit li a:hover,.kit li a:focus-visible{background:var(--btn);color:var(--on)}
+.kit p{font-size:20px;line-height:1.5}.kit p a{color:var(--ink)}
+@media(max-width:640px){.kit ul{margin:28px 0 24px;gap:5px}.kit li a{padding:10px 16px 12px}}
