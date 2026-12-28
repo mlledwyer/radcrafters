@@ -11,6 +11,12 @@
 .client .sun,[data-theme=dark] .client .moon{display:none!important}[data-theme=dark] .client .sun{display:block!important}
 .client nav{gap:var(--gap)!important;border:0!important}
 .client nav>*{border-radius:var(--r)}
+/* while it sticks, the bar keeps a gap under it and rounds the top of whatever slides beneath */
+@media(min-width:701px){
+.client nav{padding:var(--gap) 0;margin:calc(var(--gap)*-1) 0}
+.client nav:after{content:"";position:absolute;left:0;right:0;top:100%;height:var(--r);pointer-events:none;
+background:radial-gradient(circle at 100% 100%,transparent var(--r),var(--ink) calc(var(--r) + .5px)) 0 0/var(--r) var(--r) no-repeat,radial-gradient(circle at 0 100%,transparent var(--r),var(--ink) calc(var(--r) + .5px)) 100% 0/var(--r) var(--r) no-repeat}
+}
 .client nav>[aria-current]{background:var(--btn)!important;color:#fff!important}.client nav>[aria-current] span span{background:#fff!important}
 .client section{border:0!important;border-radius:var(--r);overflow:hidden}
 .client section:not([style*="background"]):not(.split){background:var(--bg)}
