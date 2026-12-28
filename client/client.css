@@ -102,3 +102,20 @@ fieldset>*:not(legend){clear:both}fieldset>label+label{margin-top:16px}
 .part>.more:only-child{border-top:0}.part:has(>.more:only-child){padding-top:24px;padding-bottom:24px}
 .edit{margin-bottom:44px}
 .acts>*{display:inline-flex;align-items:center}
+/* agreements */
+.paper{max-width:860px;margin:0 0 24px;padding:36px 40px;border:3px solid var(--ink);border-radius:var(--r);background:var(--field)}
+.part .paper h3{margin:0 0 24px;font-size:32px}.paper h4,.papers h4{margin:28px 0 6px;font-weight:700;font-size:21px;line-height:1.25;letter-spacing:-.02em}.paper p{margin:0 0 14px}
+.names{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 40px;margin:36px 0 0;padding-top:24px;border-top:2px solid var(--ink)}
+.names dt{font:400 15px/1.4 var(--mono)}.names dd{margin:6px 0 0}.names b{display:block;font-size:26px;line-height:1.2;letter-spacing:-.03em;overflow-wrap:anywhere}
+.signs{display:flex;flex-direction:column;gap:20px;max-width:860px;margin:0 0 28px}
+.signs label:not(.tick){display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:17px}
+.signs .tick{display:flex;gap:14px;align-items:flex-start;font-size:19px;cursor:pointer}
+.signs input:not([type=checkbox]),.signs textarea{width:100%;min-width:0;min-height:56px;padding:10px 14px;border:3px solid var(--ink);border-radius:8px;background:var(--field);color:var(--ink);font:400 18px/1.5 var(--sans)}
+.signs input[autocomplete=name]{font:700 30px/1.2 var(--sans);letter-spacing:-.03em}
+.signs .act{align-self:flex-start}.signs .err{margin:0;font-weight:700}.signs .err:empty{display:none}.part p.fine,.signs .fine{margin:0;font:400 15px/1.5 var(--mono);overflow-wrap:anywhere}
+.strip2{padding:14px 18px;border-radius:8px;background:var(--btn);color:var(--on);font-weight:700}
+.papers{max-width:1100px;margin:0 0 44px;padding-top:4px;border-top:3px solid var(--ink)}.papers>.acts{margin-top:16px}
+#print{display:none}
+@media(max-width:700px){.paper{padding:24px 20px}.names{grid-template-columns:minmax(0,1fr)}.signs input[autocomplete=name]{font-size:24px}}
+@media print{body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:block!important;padding:0!important;background:#fff!important}#print{display:block;color:#000}#print *{color:#000!important;background:none!important;border-color:#000!important}#print .paper{border:0;padding:0;max-width:none;font-size:15px}#print h4{break-after:avoid}#print .names{break-inside:avoid}}
+@page{margin:18mm}

@@ -20,4 +20,10 @@
 - Clients stay signed in for 30 days, Shannon for 7. Removing someone signs them out right away.
 - Only `shannon@radcrafters.com` (`OWNER` in the code) can open the desk.
 
+## How signing works
+- Shannon writes the agreement on her desk and signs it first. That puts it on the client's page. Until the client signs, she can take it back.
+- Only people at that client who are allowed to sign can sign. The page sends back a fingerprint (SHA-256) of the words it showed, so nobody can sign words they didn't see.
+- Kept with each signature: the typed name, email, time, internet address, browser and the exact statement they agreed to. Both sides are emailed a full copy.
+- Nothing here can edit an agreement once it's made. Removing a project or client does delete its agreements, so keep the emailed copies.
+
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).

@@ -60,6 +60,23 @@ if (outButton) outButton.addEventListener('click', async () => {
 /* Signed out elsewhere, removed, or the 30 days are up */
 const gone = (r) => { if (r.status === 401) { location.replace('./'); return true; } return false; };
 
+const day = (t) => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+/* An agreement's words, with both signatures. "# " starts a heading. */
+function paper(a, client) {
+  const words = a.body.split(/\n{2,}/).flatMap((part) => {
+    const m = /^# (.*)\n?([\s\S]*)$/.exec(part), text = m ? m[2] : part;
+    return [m ? el('h4', { text: m[1] }) : null, text ? el('p', { class: 'keep', text }) : null];
+  });
+  const line = (who, name, t) => el('div', {}, el('dt', { text: who }), el('dd', {}, name ? [el('b', { text: name }), 'Signed online, ' + day(t)] : 'Not signed yet'));
+  return el('article', { class: 'paper' }, el('h3', { text: a.title }), words, el('dl', { class: 'names' }, line('For ' + client, a.signed_name, a.signed_at), line('For Radcrafters LLC', a.from_name, a.from_at)));
+}
+/* Prints only the agreement. "Save as PDF" is in every print window. */
+const printer = (a, client) => el('button', { type: 'button', class: 'plain', text: 'Print it or save a PDF', onclick: () => {
+  const old = document.getElementById('print'); if (old) old.remove();
+  document.body.append(el('div', { id: 'print' }, paper(a, client), el('p', { class: 'keep', text: 'Fingerprint of these words: ' + a.hash })));
+  print();
+} });
+
 /* The form for adding someone, and the list of who can sign in. Used on both pages. */
 const ROLES = { lead: 'Signs, pays and sees everything', team: 'Sees everything and asks for help, but can’t sign or pay' };
 const hello = (p) => writeTo(p.email, 'Your project page is ready', `Hi ${p.name.split(' ')[0]},\n\nYour project page is ready. Go to ${location.origin}/client/ and type in this email address. You’ll get a six-digit code to sign in with, so there’s no password to remember.\n\n`);

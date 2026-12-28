@@ -19,11 +19,38 @@
 
   function agreement(p, at) {
     const g = p.data.deal, rows = [['What I’ll do', g.what], ['What “done” means', g.done], ['What it costs', g.cost], ['If something breaks', g.fix], ['Who owns it', g.own]].filter((r) => r[1]);
+    const open = p.papers.find((a) => a.status === 'sent'), done = p.papers.filter((a) => a.status === 'signed');
     return [
-      at === 0 ? ['Let’s get this off your mind.', 'Here’s the short version of what we talked about. If anything looks off, tell me and I’ll fix it.'] : ['What we agreed.', 'It stays here, so neither of us has to remember.'],
+      at === 0 ? ['Let’s get this off your mind.', open ? 'Here’s what we talked about, in writing. Take your time, and tell me if anything looks off.' : done.length ? 'It’s signed, and it’s here whenever you need it.' : 'Here’s the short version of what we talked about. If anything looks off, tell me and I’ll fix it.'] : ['What we agreed.', 'It stays here, so neither of us has to remember.'],
       sec('The short version', rows.length ? el('dl', { class: 'deal' }, rows.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))) : el('p', { text: 'I’m still writing this up. I’ll let you know when it’s ready.' })),
+      open ? signing(p, open) : null,
+      done.length ? sec('Signed', done.map((a) => [el('p', { text: `${a.title}. Signed by ${a.signed_name} on ${day(a.signed_at)}. This is the one that counts.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, d.client.name)), el('p', {}, printer(a, d.client.name))])) : null,
       el('section', { class: 'part' }, el('h2', { text: 'Who can sign in' }), peopleList(d.people, { me: d.me && d.me.id, client: d.client.id, edit: !d.owner && d.me.role === 'lead', reload: get }))
     ];
+  }
+
+  /* The full agreement, then the signature. Only people who can sign for the business get the form. */
+  function signing(p, a) {
+    const box = el('section', { class: 'part', id: 'sign' }, el('h2', { text: 'The agreement' }), paper(a, d.client.name), el('p', {}, printer(a, d.client.name)));
+    if (d.owner || d.me.role !== 'lead') {
+      const who = d.people.filter((x) => x.role === 'lead').map((x) => x.name).join(' or ');
+      box.append(el('p', { class: 'strip2', text: who + ' can sign this one.' }));
+      return box;
+    }
+    const ok = el('input', { type: 'checkbox' }), name = el('input', { type: 'text', autocomplete: 'name', maxlength: 120 }), err = el('p', { class: 'err', role: 'alert' }), btn = el('button', { class: 'act', text: 'Sign it' });
+    box.append(el('form', { class: 'signs', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      if (!ok.checked) { err.textContent = 'Please check the box first.'; return; }
+      if (!/\p{L}.*\p{L}/u.test(name.value)) { err.textContent = 'Type your full name to sign.'; return; }
+      btn.disabled = true; btn.textContent = 'Signing';
+      const r = await call('/sign', { id: a.id, hash: a.hash, name: name.value, agree: true });
+      btn.disabled = false; btn.textContent = 'Sign it';
+      if (r.ok) { await get(); scrollTo(0, 0); note('Signed. We’ll both get a copy by email.'); }
+      else if (r.changed) { await get(); note('This agreement changed while you were reading it. Please look over the newest one.'); }
+      else if (!gone(r)) err.textContent = OOPS;
+    } }, el('label', { class: 'tick' }, ok, el('span', { text: a.consent })), el('label', {}, 'Type your full name to sign', name), err, btn,
+    el('p', { class: 'fine' }, 'We’ll both get a copy by email. Want to change something, or sign on paper instead? ', el('a', { href: writeTo(ME, 'The agreement for ' + p.title), text: 'Just tell me.' }))));
+    return box;
   }
 
   function work(p, at) {
@@ -64,13 +91,14 @@
     let tab = TABS.find((t) => t.id === location.hash.slice(1) && at >= t.from) || TABS.find((t) => t.id === tabFor(at));
     const nav = el('nav', { class: 'tabs', 'aria-label': 'Your project' }, TABS.map((t) => {
       const now = tabFor(at) === t.id, open = at >= t.from;
-      const words = [el('b', { text: t.name }), el('span', { text: !open ? t.locked : now ? (at === 3 ? 'All yours' : at === 2 ? 'Your turn' : 'Happening now') : 'Done' })];
+      const words = [el('b', { text: t.name }), el('span', { text: !open ? t.locked : t.id === 'agreement' && p.papers.some((a) => a.status === 'sent') ? 'Ready to sign' : now ? (at === 3 ? 'All yours' : at === 2 ? 'Your turn' : 'Happening now') : 'Done' })];
       return open ? el('a', { href: '#' + t.id, 'aria-current': t === tab ? 'page' : null }, words) : el('div', {}, words);
     }));
     const [[title, intro], ...parts] = (tab.id === 'agreement' ? agreement : tab.id === 'work' ? work : handoff)(p, at);
     app.replaceChildren(...[
       d.owner ? el('p', { class: 'strip' }, 'This is what ' + d.client.name + ' sees. ', el('a', { href: 'desk.html', text: 'Back to your desk' })) : null,
       d.projects.length > 1 ? el('nav', { class: 'which', 'aria-label': 'Your projects' }, d.projects.map((x, i) => el('button', { type: 'button', text: x.title, 'aria-pressed': String(i === which), onclick: () => { which = i; history.replaceState(null, '', location.pathname + location.search); draw(); } }))) : null,
+      tab.id !== 'agreement' && !d.owner && d.me.role === 'lead' && p.papers.some((a) => a.status === 'sent') ? el('p', { class: 'strip' }, 'There’s an agreement waiting for you. ', el('a', { href: '#agreement', text: 'Read it and sign' })) : null,
       nav, el('section', { class: 'hero' }, el('p', { class: 'eyebrow', text: p.title }), el('h1', { text: title }), el('p', { text: intro })), ...parts].filter(Boolean));
     document.title = p.title + ': Radcrafters';
   }

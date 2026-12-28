@@ -3,8 +3,8 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /leave /tick /people      GET /me
-//      POST /desk/client /desk/project /desk/remove GET /desk     (Shannon only)
+//      POST /code /enter /leave /tick /people /sign      GET /me
+//      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording      GET /desk     (Shannon only)
 // GET /health shows what's connected.
 // Secrets (set in Cloudflare, never in this file): RESEND_API_KEY, TURNSTILE_SECRET
 // Binding: DB, a D1 database. The tables are made automatically the first time they're needed.
@@ -30,7 +30,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), version: 4 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), version: 5 });
     if (!ALLOWED.includes(origin)) return reply({ ok: false }, 403);
     try {
       if (url.pathname === "/send" && request.method === "POST") return await send(request, env, ctx, reply);
@@ -134,6 +134,10 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS ticks (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, need TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (project_id, need))",
   "CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, person_id TEXT REFERENCES people(id) ON DELETE CASCADE, owner INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS codes (ticket TEXT PRIMARY KEY, email TEXT NOT NULL, ip TEXT NOT NULL, hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)",
+  // Nothing in this Worker can change an agreement's words after it's made. Signing only fills in the empty half.
+  "CREATE TABLE IF NOT EXISTS agreements (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, status TEXT NOT NULL, from_name TEXT NOT NULL, from_at INTEGER NOT NULL, consent TEXT NOT NULL, signed_name TEXT, signed_email TEXT, signed_at INTEGER, signed_ip TEXT, signed_agent TEXT)",
+  "CREATE TABLE IF NOT EXISTS wording (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
   "CREATE INDEX IF NOT EXISTS codes_email ON codes (email, created)",
   "CREATE INDEX IF NOT EXISTS codes_ip ON codes (ip, created)",
   "CREATE INDEX IF NOT EXISTS people_client ON people (client_id)",
@@ -188,12 +192,16 @@ async function portal(url, request, env, ctx, reply) {
   if (get && path === "/me") return showClient(url, me, env, reply);
   if (!get && path === "/tick") return tick(b, me, env, reply);
   if (!get && path === "/people") return people(b, me, env, reply);
+  if (!get && path === "/sign") return sign(b, me, request, env, ctx, reply);
   if (path.startsWith("/desk")) {
     if (!me.owner) return reply({ ok: false }, 403);
     if (get && path === "/desk") return showDesk(env, reply);
     if (!get && path === "/desk/client") return addClient(b, env, reply);
     if (!get && path === "/desk/project") return saveProject(b, env, reply);
     if (!get && path === "/desk/remove") return remove(b, env, reply);
+    if (!get && path === "/desk/agreement") return offer(b, env, reply);
+    if (!get && path === "/desk/withdraw") return withdraw(b, env, reply);
+    if (!get && path === "/desk/wording") return saveWording(b, env, reply);
   }
   return reply({ ok: false }, 404);
 }
@@ -260,15 +268,16 @@ async function showClient(url, me, env, reply) {
   if (!id) return reply({ ok: true, owner: true });
   const client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(id).first();
   if (!client) return reply({ ok: false }, 404);
-  const [who, projects, ticks] = await Promise.all([
+  const [who, projects, ticks, papers] = await Promise.all([
     all(env.DB.prepare(PEOPLE + " WHERE client_id = ? ORDER BY created, rowid").bind(id)),
     all(env.DB.prepare("SELECT id, title, stage, data FROM projects WHERE client_id = ? ORDER BY created DESC, rowid DESC").bind(id)),
-    all(env.DB.prepare("SELECT t.project_id, t.need FROM ticks t JOIN projects p ON p.id = t.project_id WHERE p.client_id = ?").bind(id))
+    all(env.DB.prepare("SELECT t.project_id, t.need FROM ticks t JOIN projects p ON p.id = t.project_id WHERE p.client_id = ?").bind(id)),
+    all(env.DB.prepare("SELECT a.id, a.project_id, a.title, a.body, a.hash, a.status, a.from_name, a.from_at, a.consent, a.signed_name, a.signed_email, a.signed_at FROM agreements a JOIN projects p ON p.id = a.project_id WHERE p.client_id = ? AND a.status <> 'withdrawn' ORDER BY a.from_at DESC, a.rowid DESC").bind(id))
   ]);
   return reply({
     ok: true, owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
     people: who.map((p) => { const { seen, ...rest } = plain(p); return rest; }),
-    projects: projects.map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map((t) => t.need) }))
+    projects: projects.map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map((t) => t.need), papers: papers.filter((a) => a.project_id === p.id) }))
   });
 }
 
@@ -306,15 +315,17 @@ async function people(b, me, env, reply) {
 }
 
 async function showDesk(env, reply) {
-  const [clients, who, projects, ticks] = await Promise.all([
+  const [clients, who, projects, ticks, papers, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
-    all(env.DB.prepare("SELECT project_id, need, who, at FROM ticks"))
+    all(env.DB.prepare("SELECT project_id, need, who, at FROM ticks")),
+    all(env.DB.prepare("SELECT * FROM agreements WHERE status <> 'withdrawn' ORDER BY from_at DESC, rowid DESC")),
+    env.DB.prepare("SELECT body FROM wording WHERE id = 'project'").first()
   ]);
-  return reply({ ok: true, clients: clients.map((c) => ({
+  return reply({ ok: true, wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map(plain),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain) }))
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id) }))
   })) });
 }
 
@@ -366,6 +377,116 @@ async function remove(b, env, reply) {
   const table = b.client ? "clients" : "projects", id = String(b.client || b.project || "");
   const r = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
   return r.meta.changes ? reply({ ok: true }) : reply({ ok: false }, 404);
+}
+
+/* ---------- Agreements ---------- */
+
+/* The starting point for every project agreement. Shannon can replace it from her desk, and edits each one before it goes out. */
+const WORDING = `This agreement is between {client} (“you”) and Radcrafters LLC (“I” or “me”). It covers one project: {project}.
+
+# What I’ll do
+{what}
+
+# What “done” means
+{done}
+
+# What it costs
+{cost}
+
+If you’d like something that isn’t described here, I’ll tell you what it costs before I start, and we’ll both agree to it in writing.
+
+# Outside costs
+Things like domains, hosting and software are separate, and you pay those companies directly. I’ll never buy anything for you without asking.
+
+# What I need from you
+Access to the accounts involved, answers when I have questions, and one person who can make decisions. If I’m waiting on something from you, the timing moves with it.
+
+# Who owns it
+{own}
+
+Once you’ve paid in full, everything I made for this project belongs to you, including the code. Two things work differently. Anything made by someone else, such as a plugin or a font, stays under its own license. And I keep the general tools and know-how I bring to every job, but you can keep using whatever part of them is in your project, forever, at no extra cost.
+
+# If something breaks
+{fix}
+
+That covers anything I built or changed that doesn’t work the way we agreed. It doesn’t cover changes made by someone else, or problems at another company.
+
+# Keeping things private
+I’ll only use your logins, customer information and business details to do this project, and I won’t share them with anyone who doesn’t need them for it. When it’s done, you can remove my access.
+
+# Stopping early
+Either of us can stop at any time by telling the other in writing. You pay for the work done up to that day, and I hand over everything you’ve paid for. If you’ve paid for more than I’ve done, I’ll refund the difference.
+
+# If something goes wrong
+I’ll do this work with care, but I can’t promise that other companies’ services will always work. Apart from the price of the work itself, the most either of us can owe the other is the total price of this project, and neither of us owes the other for lost profits or lost business. This doesn’t limit anything the law says can’t be limited.
+
+# The legal part
+California law applies. This is the whole agreement about this project, and it replaces anything we said before. Any change has to be agreed in writing by both of us.`;
+
+const CONSENT = (client) => `I’ve read this agreement, I’m allowed to sign it for ${client}, and I agree to sign it online. My typed name counts as my signature.`;
+const NAME = /\p{L}.*\p{L}/u;
+const fill = (title, body) => title + "\n\n" + body;
+
+/* Shannon signs first, by putting it on the client's page. Any earlier one that nobody signed is taken back. */
+async function offer(b, env, reply) {
+  const title = line(b.title, 120), body = long(b.body, 40000), name = line(b.name, 120);
+  if (!title || body.length < 40 || !NAME.test(name) || b.agree !== true) return reply({ ok: false }, 400);
+  if (/\{[a-z]+\}/.test(body)) return reply({ ok: false, blanks: true }, 400);
+  const p = await env.DB.prepare("SELECT p.id, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ?").bind(String(b.project || "")).first();
+  if (!p) return reply({ ok: false }, 404);
+  const id = random(8);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE agreements SET status = 'withdrawn' WHERE project_id = ? AND status = 'sent'").bind(p.id),
+    env.DB.prepare("INSERT INTO agreements (id, project_id, title, body, hash, status, from_name, from_at, consent) VALUES (?, ?, ?, ?, ?, 'sent', ?, ?, ?)").bind(id, p.id, title, body, await sha(fill(title, body)), name, Date.now(), CONSENT(p.client))
+  ]);
+  return reply({ ok: true, id });
+}
+
+async function withdraw(b, env, reply) {
+  const r = await env.DB.prepare("UPDATE agreements SET status = 'withdrawn' WHERE id = ? AND status = 'sent'").bind(String(b.id || "")).run();
+  return r.meta.changes ? reply({ ok: true }) : reply({ ok: false, late: true }, 409);
+}
+
+async function saveWording(b, env, reply) {
+  if (b.reset) { await env.DB.prepare("DELETE FROM wording WHERE id = 'project'").run(); return reply({ ok: true }); }
+  const body = long(b.body, 40000);
+  if (body.length < 40) return reply({ ok: false }, 400);
+  await env.DB.prepare("INSERT OR REPLACE INTO wording (id, body) VALUES ('project', ?)").bind(body).run();
+  return reply({ ok: true });
+}
+
+/* The client signs. The page sends back the fingerprint of the words it showed, so nobody can sign something they didn't see. */
+async function sign(b, me, request, env, ctx, reply) {
+  if (me.owner || me.role !== "lead") return reply({ ok: false }, 403);
+  const name = line(b.name, 120), now = Date.now();
+  if (b.agree !== true || !NAME.test(name)) return reply({ ok: false }, 400);
+  const a = await env.DB.prepare(`UPDATE agreements SET status = 'signed', signed_name = ?1, signed_email = ?2, signed_at = ?3, signed_ip = ?4, signed_agent = ?5
+    WHERE id = ?6 AND hash = ?7 AND status = 'sent' AND project_id IN (SELECT id FROM projects WHERE client_id = ?8) RETURNING *`)
+    .bind(name, me.email, now, line(request.headers.get("CF-Connecting-IP"), 60), line(request.headers.get("User-Agent"), 300), String(b.id || ""), String(b.hash || ""), me.client_id).first();
+  if (!a) return reply({ ok: false, changed: true }, 409);
+  const where = await env.DB.prepare("SELECT p.title AS project, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ?").bind(a.project_id).first();
+  ctx.waitUntil(Promise.all([[me.email, env.MAIL_TO || TO], [env.MAIL_TO || TO, me.email]].map(([to, back]) => post(env, signedMail(env, a, where, to, back)))));
+  return reply({ ok: true, at: now });
+}
+
+const when = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long", timeStyle: "short" }) + " Pacific";
+function signedMail(env, a, where, to, back) {
+  const mine = to === (env.MAIL_TO || TO);
+  const intro = mine ? `${a.signed_name} signed the agreement for ${where.project}. Here’s your copy.` : "Thank you. Here’s your copy, word for word. It’s also on your project page whenever you need it.";
+  const record = [`For Radcrafters LLC: ${a.from_name}, ${when(a.from_at)}`, `For ${where.client}: ${a.signed_name} (${a.signed_email}), ${when(a.signed_at)}`, `They agreed to this: “${a.consent}”`, `Fingerprint of the words above: ${a.hash}`];
+  const words = a.body.split(/\n{2,}/).map((part) => {
+    const m = /^# (.*)\n?([\s\S]*)$/.exec(part), text = m ? m[2] : part;
+    return (m ? `<p style="margin:12px 0 4px;font:700 20px/1.3 ${SANS};letter-spacing:-.4px">${esc(m[1])}</p>` : "") + (text ? `<p style="margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</p>` : "");
+  }).join("");
+  const rule = '<div style="height:3px;line-height:3px;font-size:0;background-color:#39FF14;margin:0 0 24px">&nbsp;</div>';
+  const body = p(esc(intro), 28) + rule + `<p style="margin:0 0 18px;font:700 26px/1.2 ${SANS};letter-spacing:-.8px">${esc(a.title)}</p>` + words + rule
+    + `<p style="margin:0 0 12px;font:700 20px/1.3 ${SANS};letter-spacing:-.4px">Signed</p>` + record.map((t) => `<p style="margin:0 0 12px;overflow-wrap:anywhere">${esc(t)}</p>`).join("");
+  const foot = mine ? "Keep this email. It’s your record that they signed." : "Keep this email somewhere safe. Questions? Just reply. It comes straight to me.<br>Shannon, Radcrafters LLC, Long Beach, California";
+  return {
+    from: env.MAIL_FROM || FROM, to: [to], reply_to: back, subject: `Signed: ${a.title}, ${where.project}`,
+    text: `We’re both signed.\n\n${intro}\n\n---\n\n${fill(a.title, a.body.replace(/^# /gm, ""))}\n\n---\n\nSigned\n${record.join("\n")}\n\n---\n${foot.replace("<br>", "\n")}`,
+    html: page("We’re both signed.", body, [], foot, `${a.title}, ${where.project}`)
+  };
 }
 
 function codeMail(env, to, code) {
