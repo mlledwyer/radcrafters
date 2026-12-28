@@ -88,7 +88,7 @@
     if (s.stage === 'review') say('Here’s what I’ll get. Anything you want to change?');
     else if (s.stage === 'sent' && ENDPOINT) {
       say('Got it, ' + s.name.trim() + '. You can put this one down now.');
-      say('I’ll read it myself and write back to ' + s.email.trim() + '.');
+      say('I’ll read it myself and write back to ' + s.email.trim() + '. A copy of what you sent is on its way there now.');
     } else if (s.stage === 'sent') {
       say('This is a preview, so nothing was sent.');
       say('On the finished site, this is where it says: “Got it, ' + s.name.trim() + '. You can put this one down now.”');
