@@ -113,7 +113,7 @@ button{cursor:pointer}
 .chat .way{align-self:flex-start;margin:-6px 0 -10px;font-size:15px}
 .trap{position:absolute;left:-9999px}
 
-@media(max-width:1080px){
+@media(max-width:1180px){
 .wires{grid-template-columns:minmax(0,1fr) auto;row-gap:20px}
 .panel{grid-column:1/-1;grid-row:2}
 .outs{width:180px}
