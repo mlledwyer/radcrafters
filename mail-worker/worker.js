@@ -3,7 +3,7 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /leave /tick /people /sign /tell /pay /paid /receipt      GET /me
+//      POST /code /enter /link /leave /tick /people /sign /tell /pay /paid /receipt      GET /me
 //      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
 //      POST /stripe    messages from Stripe, checked by signature
 // GET /health shows what's connected.
@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 7 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 8 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -130,6 +130,7 @@ ${box(`padding:26px 32px;font:400 14px/22px ${MONO}`, foot)}
 
 const MIN = 60000, DAY = 86400000;
 const STAY = 30 * DAY, OWNER_STAY = 7 * DAY;  // how long a device stays signed in
+const LINK = 7 * DAY;                         // how long an emailed sign-in link works, once
 const TRIES = 5;                              // guesses per code
 const STAGES = ["agreement", "work", "try", "handoff"];
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
@@ -149,6 +150,9 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, label TEXT NOT NULL, cents INTEGER NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'due', how TEXT, session TEXT, intent TEXT, turn INTEGER NOT NULL DEFAULT 0, failed INTEGER, paid_at INTEGER, created INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS payments_project ON payments (project_id)",
   "CREATE INDEX IF NOT EXISTS payments_intent ON payments (intent)",
+  // Sign-in links sent by email. Only a fingerprint is kept, so the database can't be used to sign in.
+  "CREATE TABLE IF NOT EXISTS links (hash TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, project_id TEXT, used INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS links_person ON links (person_id)",
   "CREATE INDEX IF NOT EXISTS notes_person ON notes (person_id, about)",
   "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
   "CREATE INDEX IF NOT EXISTS codes_email ON codes (email, created)",
@@ -193,6 +197,7 @@ async function portal(url, request, env, ctx, reply) {
   await tables(env);
   if (!get && path === "/code") return askCode(b, request, env, ctx, reply);
   if (!get && path === "/enter") return enter(b, env, reply);
+  if (!get && path === "/link") return followLink(b, env, reply);
   if (!get && path === "/leave") {
     const t = token(request);
     if (t) await env.DB.prepare("DELETE FROM sessions WHERE hash = ?").bind(await sha(t)).run();
@@ -240,7 +245,8 @@ async function askCode(b, request, env, ctx, reply) {
   if (!saved.meta.changes) return reply({ ok: false, wait: true }, 429);
   const later = [env.DB.batch([
     env.DB.prepare("DELETE FROM codes WHERE created < ?").bind(now - DAY),
-    env.DB.prepare("DELETE FROM sessions WHERE expires < ?").bind(now)
+    env.DB.prepare("DELETE FROM sessions WHERE expires < ?").bind(now),
+    env.DB.prepare("DELETE FROM links WHERE expires < ?").bind(now)
   ]).catch((e) => console.log("tidy", String(e)))];
   if (person) later.push(post(env, codeMail(env, email, code)));
   ctx.waitUntil(Promise.all(later));
@@ -265,6 +271,20 @@ async function enter(b, env, reply) {
   await env.DB.prepare("INSERT INTO sessions (hash, person_id, owner, expires) VALUES (?, ?, ?, ?)").bind(await sha(t), owner ? null : person.id, owner ? 1 : 0, now + stay).run();
   if (person) await env.DB.prepare("UPDATE people SET seen = ? WHERE id = ?").bind(now, person.id).run();
   return reply({ ok: true, owner }, 200, cookie(t, stay / 1000));
+}
+
+/* The button in an email signs that person in, once. It's as good as a code, because only their inbox has it. */
+async function followLink(b, env, reply) {
+  const k = String(b.k || ""), now = Date.now();
+  if (!/^[0-9a-f]{64}$/.test(k)) return reply({ ok: false }, 400);
+  const l = await env.DB.prepare("UPDATE links SET used = 1 WHERE hash = ? AND used = 0 AND expires > ? RETURNING person_id, project_id").bind(await sha(k), now).first();
+  if (!l) return reply({ ok: false, over: true }, 410);
+  const t = random(32);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO sessions (hash, person_id, owner, expires) VALUES (?, ?, 0, ?)").bind(await sha(t), l.person_id, now + STAY),
+    env.DB.prepare("UPDATE people SET seen = ? WHERE id = ?").bind(now, l.person_id)
+  ]);
+  return reply({ ok: true, project: l.project_id }, 200, cookie(t, STAY / 1000));
 }
 
 async function whoIs(request, env) {
@@ -676,22 +696,23 @@ async function deskPayment(b, env, ctx, reply) {
 async function tell(b, me, request, env, reply) {
   if (me.role !== "lead") return reply({ ok: false }, 403);
   const site = request.headers.get("Origin") + "/client/";
-  let people, about, words;
+  let people, about, words, project = null;
   if (b.agreement) {
     if (!me.owner) return reply({ ok: false }, 403);
-    const a = await env.DB.prepare("SELECT a.id, p.title, p.client_id FROM agreements a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND a.status = 'sent'").bind(String(b.agreement)).first();
+    const a = await env.DB.prepare("SELECT a.id, a.project_id, p.title, p.client_id FROM agreements a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND a.status = 'sent'").bind(String(b.agreement)).first();
     if (!a) return reply({ ok: false, late: true }, 409);
     people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(a.client_id));
-    about = a.id;
-    words = { subject: `Your agreement is ready: ${a.title}`, title: "It’s ready when you are.", lines: [`The agreement for ${a.title} is on your project page. It’s everything we talked about, in writing.`, "Take your time with it. If anything looks off, reply to this email and I’ll fix it before you sign."], button: "Read it and sign" };
+    about = a.id; project = a.project_id;
+    words = { subject: `Your agreement is ready: ${a.title}`, title: "It’s ready when you are.", lines: [`The agreement for “${a.title}” is on your project page. It’s everything we talked about, in writing.`, "Take your time with it. If anything looks off, reply to this email and I’ll fix it before you sign."], button: "Read it and sign" };
   } else {
     people = await all(env.DB.prepare("SELECT p.id, p.name, p.email, c.name AS client FROM people p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND (?2 = '' OR p.client_id = ?2)").bind(String(b.person || ""), me.owner ? "" : me.client_id));
     about = "invite";
     words = { subject: "Your project page is ready", title: "Your project has a home.", lines: [`${me.owner ? "" : `${me.name} added you. `}Everything for ${people[0] ? people[0].client : ""} is in one place: what we agreed, what’s happening now, and what’s yours when it’s done.`], button: "Go to your page" };
   }
   if (!people.length) return reply({ ok: false }, 404);
-  const text = (name) => `Hi ${name.split(" ")[0]},\n\n${words.lines.join("\n\n")}\n\n${words.button}:\n${site}\n\nSign in with this email address. I’ll send you a six-digit code, so there’s no password to remember.\n\nShannon`;
-  if (b.look) return reply({ ok: true, to: people.map((x) => x.name + ", " + x.email), subject: words.subject, text: text(people[0].name) });
+  const after = "The button signs you in by itself. It works once, within 7 days, and it’s only for you, so please don’t forward this email.", later = `After that, go to ${site.replace("https://", "").replace(/\/$/, "")} and type in this email address. I’ll send you a code.`;
+  const text = (name, link) => `Hi ${name.split(" ")[0]},\n\n${words.lines.join("\n\n")}\n\n${words.button}:\n${link}\n\n${after.replace("button", "link")}\n\n${later}\n\nShannon`;
+  if (b.look) return reply({ ok: true, to: people.map((x) => x.name + ", " + x.email), subject: words.subject, text: text(people[0].name, "[their own sign-in link]") });
 
   const now = Date.now();
   let sent = 0, held = 0;
@@ -699,9 +720,11 @@ async function tell(b, me, request, env, reply) {
     // Three a day for each person is plenty. Counting and saving happen together, so double clicks can't get past it.
     const row = await env.DB.prepare("INSERT INTO notes (about, person_id, at) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM notes WHERE about = ?1 AND person_id = ?2 AND at > ?3 - 86400000) < 3").bind(about, x.id, now).run();
     if (!row.meta.changes) { held++; continue; }
-    const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0 28px"><tr><td bgcolor="#39FF14" style="background-color:#39FF14"><a href="${esc(site)}" style="display:inline-block;padding:18px 26px;font:700 20px/1.2 ${SANS};letter-spacing:-.4px;color:#0C1618;text-decoration:none">${esc(words.button)}</a></td></tr></table>`;
-    const body = p(esc(`Hi ${x.name.split(" ")[0]},`), 16) + words.lines.map((t) => p(esc(t), 16)).join("") + button + p("Sign in with this email address. I’ll send you a six-digit code, so there’s no password to remember.", 16);
-    const ok = await post(env, { from: env.MAIL_FROM || FROM, to: [x.email], reply_to: env.MAIL_TO || TO, subject: words.subject, text: text(x.name), html: page(words.title, body, [], "Questions? Just reply. It comes straight to me.<br>Shannon, Radcrafters LLC, Long Beach, California", words.lines[0]) });
+    const key = random(32), link = `${site}#k=${key}`;
+    await env.DB.prepare("INSERT INTO links (hash, person_id, project_id, expires) VALUES (?, ?, ?, ?)").bind(await sha(key), x.id, project, now + LINK).run();
+    const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0 28px"><tr><td bgcolor="#39FF14" style="background-color:#39FF14"><a href="${esc(link)}" style="display:inline-block;padding:18px 26px;font:700 20px/1.2 ${SANS};letter-spacing:-.4px;color:#0C1618;text-decoration:none">${esc(words.button)}</a></td></tr></table>`;
+    const body = p(esc(`Hi ${x.name.split(" ")[0]},`), 16) + words.lines.map((t) => p(esc(t), 16)).join("") + button + p(esc(after), 16) + p(esc(later), 16);
+    const ok = await post(env, { from: env.MAIL_FROM || FROM, to: [x.email], reply_to: env.MAIL_TO || TO, subject: words.subject, text: text(x.name, link), html: page(words.title, body, [], "Questions? Just reply. It comes straight to me.<br>Shannon, Radcrafters LLC, Long Beach, California", words.lines[0]) });
     if (ok) sent++; else await env.DB.prepare("DELETE FROM notes WHERE about = ? AND person_id = ? AND at = ?").bind(about, x.id, now).run();
   }
   return sent ? reply({ ok: true, sent }) : held ? reply({ ok: false, wait: true }, 429) : reply({ ok: false }, 502);

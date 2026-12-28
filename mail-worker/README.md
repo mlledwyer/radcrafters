@@ -16,6 +16,7 @@
 
 ## How sign-in works
 - Codes are six digits, last 10 minutes, work once and allow five guesses. Limits: 5 an hour and 15 a day per email, 30 an hour per internet address.
+- The button in "your page is ready" and "your agreement is ready" emails signs that person in. Each link works once, within 7 days, and only its fingerprint is stored. After that they use a code.
 - The page says the same thing whether or not an email belongs to a client.
 - Clients stay signed in for 30 days, Shannon for 7. Removing someone signs them out right away.
 - Only `shannon@radcrafters.com` (`OWNER` in the code) can open the desk.

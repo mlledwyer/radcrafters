@@ -5,9 +5,23 @@
   const inside = (owner) => location.replace(owner ? 'desk.html' : 'project.html');
   let ticket = '', pass = '', waiting = null, widget = null, loading = null;
 
-  /* Already signed in? Go straight there. */
+  /* Came from the button in an email? That signs them in. Already signed in? Go straight there. */
   mail.hidden = true; $('wait').hidden = false;
-  call('/me').then((r) => { if (r.ok) return inside(r.owner); $('wait').hidden = true; mail.hidden = false; });
+  const key = (/^#k=([0-9a-f]{64})$/.exec(location.hash) || [])[1];
+  (async () => {
+    let spent = false;
+    if (key) {
+      history.replaceState(null, '', location.pathname);
+      $('wait').textContent = 'One second. Letting you in.';
+      const r = await call('/link', { k: key });
+      if (r.ok) return location.replace('project.html' + (/^[0-9a-f]+$/.test(r.project || '') ? '?p=' + r.project + '#agreement' : ''));
+      spent = true;
+    }
+    const me = await call('/me');
+    if (me.ok) return inside(me.owner);
+    $('wait').hidden = true; mail.hidden = false;
+    if (spent) say(mail, 'That link has already been used, or it’s too old. Type your email and I’ll send you a code instead.');
+  })();
 
   /* Cloudflare Turnstile keeps bots from sending codes. Out of sight unless it needs a click. */
   const guard = () => loading || (loading = new Promise((ok, no) => {

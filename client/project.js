@@ -2,7 +2,7 @@
 (() => {
   const app = document.getElementById('app'), ME = 'shannon@radcrafters.com';
   const asked = new URLSearchParams(location.search).get('client');
-  let d = null, which = 0, checking = new URLSearchParams(location.search).get('paid');
+  let d = null, which = 0, checking = new URLSearchParams(location.search).get('paid'), wanted = new URLSearchParams(location.search).get('p');
 
   const TABS = [
     { id: 'agreement', name: 'Agreement and payments', from: 0, locked: '' },
@@ -149,6 +149,7 @@
     if (!r.ok) return stuck();
     r.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; });
     d = r;
+    if (wanted) { which = Math.max(0, d.projects.findIndex((p) => p.id === wanted)); wanted = null; }
     try { draw(); } catch (e) { console.error(e); stuck(); return; }
     if (checking) check();
   }
