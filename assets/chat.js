@@ -1,7 +1,19 @@
 (() => {
   const box = document.getElementById('chat');
   /* Where answers are sent. Empty means preview: nothing is sent, and the chat says so. */
-  const ENDPOINT = box.dataset.endpoint || '';
+  const KEY = box.dataset.sitekey || '', ENDPOINT = KEY ? box.dataset.endpoint || '' : '';
+  let token = '', widget = null, loading = null;
+  /* Cloudflare Turnstile: a spam check that stays out of sight unless it needs a click. Loaded only when someone is about to send. */
+  const load = () => loading || (loading = new Promise((ok, no) => {
+    const t = document.createElement('script');
+    t.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    t.onload = ok; t.onerror = () => { loading = null; t.remove(); no(new Error('blocked')); };
+    document.head.append(t);
+  }));
+  const guard = (spot, err) => load().then(() => {
+    if (!spot.isConnected) return;
+    widget = turnstile.render(spot, { sitekey: KEY, theme: 'dark', appearance: 'interaction-only', callback: (t) => { token = t; if (s.busy === 'wait') { s.busy = false; send(); } }, 'expired-callback': () => { token = ''; }, 'error-callback': () => { token = ''; } });
+  }).catch(() => { err.textContent = 'The spam check didn’t load. If you use an ad blocker, please allow this page and reload it.'; });
   const cats = {
     broken: { pick: 'Something’s broken', re: /brok|down|not work|n.t work|error|stopp|fail|crash/i, say: 'That’s stressful, especially when it’s something you count on. You don’t need to know why it’s broken.', ask: 'What happens when you try to use it?' },
     mess: { pick: 'Something’s a mess', re: /mess|chaos|disorgani|tangle/i, say: 'Messes usually build up a little at a time. They can be untangled the same way.', ask: 'What’s the part that drives you crazy?' },
@@ -46,14 +58,27 @@
   const summary = () => (s.long ? ['The thing'] : ['What’s going on', cat().ask, 'What it touches', 'What would be different', 'Off your mind by']).map((k, i) => [k, s.a[i] || 'Skipped']);
 
   async function send() {
-    if (s.busy) return;
+    if (s.busy === true) return;
     if (!ENDPOINT) return go({ stage: 'sent', error: '' });
-    s.busy = true; s.error = ''; render(false);
+    const btn = box.querySelector('.big'), err = box.querySelector('.err'), backBtn = box.querySelector('.bar button');
+    const settle = (text) => { s.busy = false; btn.textContent = 'Hand it over'; if (backBtn) backBtn.hidden = false; err.textContent = text; };
+    err.textContent = ''; btn.textContent = 'Handing it over'; if (backBtn) backBtn.hidden = true;
+    if (!token) {
+      if (s.busy === 'wait') return;
+      s.busy = 'wait';
+      setTimeout(() => { if (s.busy === 'wait') settle('The spam check is taking a while. If you see a box to tick, tick it, then try again.'); }, 12000);
+      return;
+    }
+    s.busy = true;
+    const mine = token; token = '';
     try {
-      const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name.trim(), email: s.email.trim(), site: s.site.trim(), answers: summary(), company: s.trap }) });
+      const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name.trim(), email: s.email.trim(), site: s.site.trim(), answers: summary(), company: s.trap, token: mine }) });
       if (!r.ok) throw new Error(String(r.status));
       s.busy = false; go({ stage: 'sent' });
-    } catch (e) { s.busy = false; s.error = 'That didn’t go through. Nothing is lost. Please try again.'; render(false); }
+    } catch (e) {
+      settle('That didn’t go through. Nothing is lost. Please try again.');
+      try { turnstile.reset(widget); } catch (x) {}
+    }
   }
 
   function render(focus) {
@@ -90,7 +115,7 @@
       log.append(el('dl', {}, ...summary().concat([['Write back to', who]]).map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))));
     }
     const progress = s.stage === 'sent' ? (ENDPOINT ? 'Handed over' : 'Preview only') : s.stage === 'review' ? 'Look it over' : s.stage === 'contact' ? 'Almost done' : s.long ? 'In your own words' : 'Question ' + (n + 1) + ' of 5';
-    const canBack = s.stage !== 'sent' && !s.busy && (n || s.long);
+    const canBack = s.stage !== 'sent' && (n || s.long);
     const parts = [el('div', { class: 'bar' }, el('span', { text: progress }), canBack ? el('button', { type: 'button', class: 'plain', text: 'Go back', onclick: back }) : null), log];
 
     const next = el('button', { type: 'button', class: 'send', onclick: () => answer(s.multi.length ? touch.filter((x) => s.multi.includes(x)).join(', ') : 'Not sure') });
@@ -135,8 +160,9 @@
         err, el('button', { class: 'send', text: 'Look it over' })));
     }
     if (s.stage === 'review') {
-      if (s.error) parts.push(el('p', { class: 'err', role: 'alert', text: s.error }));
-      parts.push(el('button', { type: 'button', class: 'send big', text: s.busy ? 'Handing it over' : 'Hand it over', onclick: send }));
+      const err = el('p', { class: 'err', role: 'alert' }), spot = el('div', {});
+      parts.push(err, spot, el('button', { type: 'button', class: 'send big', text: 'Hand it over', onclick: send }));
+      if (ENDPOINT) { token = ''; setTimeout(() => guard(spot, err)); }
     }
     const way = asking && !n && !s.long ? ['I’d rather just write it all out', () => go({ ...fresh(), long: true })]
       : asking && !s.long && n === 3 ? ['Skip this one', () => answer('')]
