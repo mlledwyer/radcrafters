@@ -1,6 +1,6 @@
 # Mail connector (Cloudflare Worker)
 
-`worker.js` is the code for the Worker **radcrafters-mail**. It emails the answers from the site's five questions, using Resend.
+`worker.js` is the code for the Worker **radcrafters-mail**. It emails the answers from the site's five questions, using Resend, and sends the person who wrote a copy.
 
 ## Set up
 1. Cloudflare: Workers & Pages > Create > Start with a Worker, named `radcrafters-mail`. Deploy, then Edit code, paste in `worker.js` and deploy again.
