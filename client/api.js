@@ -70,12 +70,26 @@ function paper(a, client) {
   const line = (who, name, t) => el('div', {}, el('dt', { text: who }), el('dd', {}, name ? [el('b', { text: name }), 'Signed online, ' + day(t)] : 'Not signed yet'));
   return el('article', { class: 'paper' }, el('h3', { text: a.title }), words, el('dl', { class: 'names' }, line('For ' + client, a.signed_name, a.signed_at), line('For Radcrafters LLC', a.from_name, a.from_at)));
 }
-/* Prints only the agreement. "Save as PDF" is in every print window. */
-const printer = (a, client) => el('button', { type: 'button', class: 'plain', text: 'Print it or save a PDF', onclick: () => {
-  const old = document.getElementById('print'); if (old) old.remove();
-  document.body.append(el('div', { id: 'print' }, paper(a, client), el('p', { class: 'keep', text: 'Fingerprint of these words: ' + a.hash })));
-  print();
-} });
+/* Hands over the branded PDF. If a name uses letters the brand fonts don't have, or the tools can't load, it prints plainly instead. */
+const printer = (a, client, project) => {
+  const label = 'Download the PDF', b = el('button', { type: 'button', class: 'plain', text: label });
+  b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Making it';
+    try {
+      const url = URL.createObjectURL(new Blob([await agreementPdf(a, client, project)], { type: 'application/pdf' }));
+      const link = el('a', { href: url, download: `${a.title} ${client}`.replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() + '.pdf' });
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      console.error(e);
+      const old = document.getElementById('print'); if (old) old.remove();
+      document.body.append(el('div', { id: 'print' }, el('p', { class: 'mark' }, 'radcrafters', el('i')), paper(a, client), el('p', { class: 'keep', text: 'Fingerprint of these words: ' + a.hash })));
+      print();
+    }
+    b.disabled = false; b.textContent = label;
+  });
+  return b;
+};
 
 /* The form for adding someone, and the list of who can sign in. Used on both pages. */
 const ROLES = { lead: 'Signs, pays and sees everything', team: 'Sees everything and asks for help, but can’t sign or pay' };

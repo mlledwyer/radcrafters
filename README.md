@@ -12,4 +12,6 @@ The Radcrafters website: plain HTML, CSS and JavaScript, hosted on GitHub Pages.
 
 This repository is public. Never add passwords, keys or client details.
 
+- `assets/pdf/`: fonts and tools (pdf-lib and fontkit, both MIT) for the agreement PDFs, loaded only when someone downloads one
+
 Fonts: DM Mono and Hanken Grotesk, both under the SIL Open Font License.

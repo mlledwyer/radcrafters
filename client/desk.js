@@ -65,7 +65,7 @@
   function papers(c, p) {
     const sent = p.papers.find((a) => a.status === 'sent'), signed = p.papers.filter((a) => a.status === 'signed'), lead = c.people.find((x) => x.role === 'lead');
     const box = el('div', { class: 'papers' }, el('h4', { text: 'The agreement to sign' }));
-    signed.forEach((a) => box.append(el('p', {}, el('b', { text: 'Signed by ' + a.signed_name }), `, ${day(a.signed_at)}, from ${a.signed_email}.`), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, c.name), el('p', { class: 'keep fine', text: `Signed from ${a.signed_ip || 'an unknown address'}\n${a.signed_agent}\nFingerprint: ${a.hash}` })), el('p', {}, printer(a, c.name))));
+    signed.forEach((a) => box.append(el('p', {}, el('b', { text: 'Signed by ' + a.signed_name }), `, ${day(a.signed_at)}, from ${a.signed_email}.`), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, c.name), el('p', { class: 'keep fine', text: `Signed from ${a.signed_ip || 'an unknown address'}\n${a.signed_agent}\nFingerprint: ${a.hash}` })), el('p', {}, printer(a, c.name, p.title))));
     if (sent) {
       box.append(el('p', { text: `On their page since ${day(sent.from_at)}. Not signed yet.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(sent, c.name)), el('div', { class: 'acts' },
         lead ? el('a', { href: writeTo(lead.email, 'The agreement for ' + p.title, `Hi ${lead.name.split(' ')[0]},\n\nThe agreement is ready for you. It’s everything we talked about, in writing. You can read it and sign it on your project page:\n\n${location.origin}/client/\n\nIf anything looks off, tell me and I’ll fix it before you sign.\n\n`), text: 'Tell them it’s ready' }) : null,

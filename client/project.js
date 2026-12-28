@@ -24,14 +24,14 @@
       at === 0 ? ['Let’s get this off your mind.', open ? 'Here’s what we talked about, in writing. Take your time, and tell me if anything looks off.' : done.length ? 'It’s signed, and it’s here whenever you need it.' : 'Here’s the short version of what we talked about. If anything looks off, tell me and I’ll fix it.'] : ['What we agreed.', 'It stays here, so neither of us has to remember.'],
       sec('The short version', rows.length ? el('dl', { class: 'deal' }, rows.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))) : el('p', { text: 'I’m still writing this up. I’ll let you know when it’s ready.' })),
       open ? signing(p, open) : null,
-      done.length ? sec('Signed', done.map((a) => [el('p', { text: `${a.title}. Signed by ${a.signed_name} on ${day(a.signed_at)}. This is the one that counts.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, d.client.name)), el('p', {}, printer(a, d.client.name))])) : null,
+      done.length ? sec('Signed', done.map((a) => [el('p', { text: `${a.title}. Signed by ${a.signed_name} on ${day(a.signed_at)}. This is the one that counts.` }), el('details', { class: 'more' }, el('summary', { text: 'Read it' }), paper(a, d.client.name)), el('p', {}, printer(a, d.client.name, p.title))])) : null,
       el('section', { class: 'part' }, el('h2', { text: 'Who can sign in' }), peopleList(d.people, { me: d.me && d.me.id, client: d.client.id, edit: !d.owner && d.me.role === 'lead', reload: get }))
     ];
   }
 
   /* The full agreement, then the signature. Only people who can sign for the business get the form. */
   function signing(p, a) {
-    const box = el('section', { class: 'part', id: 'sign' }, el('h2', { text: 'The agreement' }), paper(a, d.client.name), el('p', {}, printer(a, d.client.name)));
+    const box = el('section', { class: 'part', id: 'sign' }, el('h2', { text: 'The agreement' }), paper(a, d.client.name), el('p', {}, printer(a, d.client.name, p.title)));
     if (d.owner || d.me.role !== 'lead') {
       const who = d.people.filter((x) => x.role === 'lead').map((x) => x.name).join(' or ');
       box.append(el('p', { class: 'strip2', text: who + ' can sign this one.' }));
