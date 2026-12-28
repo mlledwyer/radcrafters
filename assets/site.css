@@ -139,3 +139,4 @@ button{cursor:pointer}
 .line input:focus-visible{outline:none}.line:focus-within{outline:3px solid #FF9A85;outline-offset:3px}
 @media(min-width:641px) and (max-width:1180px){.top nav>*{padding:24px 18px}.top .name{flex-basis:auto;padding-right:20px}}
 @media(min-width:641px) and (max-width:930px){.top .name{flex-basis:100%}.home:not(.door) .top nav{border-top:4px solid var(--ink)}.home:not(.door) .top nav>:first-child{border-left:0}}
+@media(min-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
