@@ -1,15 +1,5 @@
 (() => {
-  const root = document.documentElement, $ = (id) => document.getElementById(id);
-
-  /* dark mode */
-  const sw = $('dark');
-  const show = () => sw.setAttribute('aria-checked', String(root.dataset.theme === 'dark'));
-  sw.addEventListener('click', () => {
-    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('rc-theme', root.dataset.theme); } catch (e) {}
-    show();
-  });
-  show();
+  const $ = (id) => document.getElementById(id);
 
   /* marquee */
   const mqs = $('mqs'), mqb = $('mqb');
