@@ -34,7 +34,7 @@
 - A payment only becomes paid when Stripe says so, by signed message or by asking Stripe directly.
 - When an online payment clears, Shannon gets a note and the client's signers get a confirmation.
 - Once the client has signed and paid what's due up front, the project moves to "The work" by itself. If nothing is due up front, signing moves it.
-- When a project is at "Pre-Handoff Validation" (stage `try`) and everything is paid, the handoff opens by itself.
+- At "Pre-Handoff Validation" (stage `try`), someone who can sign confirms that everything works (`validations`). Once that's done and everything is paid, the handoff opens by itself. Moving a project back to an earlier stage means they'll be asked again.
 
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).
 

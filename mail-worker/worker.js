@@ -3,7 +3,7 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /link /leave /item /looked /people /sign /tell /pay /paid /receipt      GET /me
+//      POST /code /enter /link /leave /item /looked /validate /people /sign /tell /pay /paid /receipt      GET /me
 //      POST /desk/client /desk/project /desk/item /desk/memo /desk/request /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
 //      POST /stripe    messages from Stripe, checked by signature
 // GET /health shows what's connected.
@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 11 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 12 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -186,6 +186,10 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS looks (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, who TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, pinged INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, who))",
   // Shannon's private notes. Only the desk ever reads this table.
   "CREATE TABLE IF NOT EXISTS memos (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL)",
+  // The client's confirmation, before the handoff, that everything's there and works. It keeps the words they agreed to.
+  // void: the project went back to an earlier stage afterwards, so they'll be asked again. The old one stays as a record.
+  "CREATE TABLE IF NOT EXISTS validations (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, who TEXT NOT NULL, email TEXT NOT NULL, words TEXT NOT NULL, void INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS validations_one ON validations (project_id) WHERE void = 0",
   // What people send through the five questions. pile: new, or aside for sales pitches and anything Shannon puts there.
   "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, site TEXT NOT NULL, answers TEXT NOT NULL, pile TEXT NOT NULL, sorted INTEGER NOT NULL DEFAULT 0, replied_at INTEGER, created INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS links_person ON links (person_id)",
@@ -253,6 +257,7 @@ async function portal(url, request, env, ctx, reply) {
   if (!me) return reply({ ok: false, out: true }, 401);
   if (get && path === "/me") return showClient(url, me, env, reply);
   if (!get && path === "/item") return clientItem(b, me, env, ctx, reply);
+  if (!get && path === "/validate") return validate(b, me, env, ctx, reply);
   if (!get && path === "/looked") return looked(b, me, env, reply);
   if (!get && path === "/people") return people(b, me, env, reply);
   if (!get && path === "/tell") return tell(b, me, request, env, reply);
@@ -354,19 +359,20 @@ async function showClient(url, me, env, reply) {
   if (!id) return reply({ ok: true, owner: true });
   const client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(id).first();
   if (!client) return reply({ ok: false }, 404);
-  const [who, projects, items, comments, looks, papers, money] = await Promise.all([
+  const [who, projects, items, comments, looks, valid, papers, money] = await Promise.all([
     all(env.DB.prepare(PEOPLE + " WHERE client_id = ? ORDER BY created, rowid").bind(id)),
     all(env.DB.prepare("SELECT id, title, stage, data FROM projects WHERE client_id = ? ORDER BY created DESC, rowid DESC").bind(id)),
     all(env.DB.prepare(`${ITEMS} JOIN projects p ON p.id = i.project_id WHERE p.client_id = ? ORDER BY i.pos, i.created, i.rowid`).bind(id)),
     all(env.DB.prepare("SELECT c.id, c.item_id, c.owner, c.who, c.body, c.at FROM comments c JOIN items i ON i.id = c.item_id JOIN projects p ON p.id = i.project_id WHERE p.client_id = ? ORDER BY c.at, c.rowid").bind(id)),
     all(env.DB.prepare("SELECT project_id, at FROM looks WHERE who = ?").bind(me.owner ? "" : me.id)),
+    all(env.DB.prepare(VALIDATED + " JOIN projects p ON p.id = v.project_id WHERE p.client_id = ? AND v.void = 0").bind(id)),
     all(env.DB.prepare("SELECT a.id, a.project_id, a.title, a.body, a.hash, a.status, a.from_name, a.from_at, a.consent, a.signed_name, a.signed_email, a.signed_at FROM agreements a JOIN projects p ON p.id = a.project_id WHERE p.client_id = ? AND a.status <> 'withdrawn' ORDER BY a.from_at DESC, a.rowid DESC").bind(id)),
     all(env.DB.prepare("SELECT m.id, m.project_id, m.label, m.cents, m.due, m.status, m.how, m.failed, m.paid_at FROM payments m JOIN projects p ON p.id = m.project_id WHERE p.client_id = ? ORDER BY m.created, m.rowid").bind(id))
   ]);
   return reply({
     ok: true, stripe: stripeMode(env), owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
     people: who.map((p) => { const { seen, ...rest } = plain(p); return rest; }),
-    projects: projects.map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), looked: (looks.find((l) => l.project_id === p.id) || { at: 0 }).at, papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), looked: (looks.find((l) => l.project_id === p.id) || { at: 0 }).at, papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
   });
 }
 
@@ -391,6 +397,29 @@ function importList(d, project, env) {
 const ITEM = "SELECT i.*, p.title AS project, p.stage, p.client_id, c.name AS client FROM items i JOIN projects p ON p.id = i.project_id JOIN clients c ON c.id = p.client_id WHERE i.id = ?";
 const say = (env, item, me, body, now) => env.DB.prepare("INSERT INTO comments (id, item_id, owner, person_id, who, body, at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(random(8), item, me.owner ? 1 : 0, me.owner ? null : me.id, me.name, body, now);
 const flag = (env, item, what, who, now) => env.DB.prepare("UPDATE items SET flag = ?, flag_who = ?, flag_at = ? WHERE id = ?").bind(what, who, now, item);
+
+const VALID = "I’ve checked the work. Everything we agreed on is here, and it works the way we need.";
+const VALIDATED = "SELECT v.project_id, v.who, v.words, v.at FROM validations v";
+const okOf = (list, project) => { const v = list.find((x) => x.project_id === project); return v ? { who: v.who, words: v.words, at: v.at } : null; };
+
+/* Someone who can sign for the client confirms it all works. With everything paid, that opens the handoff. */
+async function validate(b, me, env, ctx, reply) {
+  if (me.owner || me.role !== "lead") return reply({ ok: false }, 403);
+  if (b.agree !== true) return reply({ ok: false }, 400);
+  const p1 = await env.DB.prepare("SELECT p.id, p.title, p.stage, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND p.client_id = ?").bind(String(b.project || ""), me.client_id).first();
+  if (!p1) return reply({ ok: false }, 404);
+  const now = Date.now();
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO validations (id, project_id, who, email, words, at) SELECT ?1, id, ?3, ?4, ?5, ?6 FROM projects WHERE id = ?2 AND stage = 'try'").bind(random(8), p1.id, me.name, me.email, VALID, now).run();
+  if (!r.meta.changes) return reply({ ok: false, late: true }, 409);
+  const opened = await openHandoff(env, p1.id), next = opened ? "The handoff is open, and everything in it is theirs." : "The handoff opens once the last payment clears.";
+  const rows = [["Project", `${p1.title}, ${p1.client}`], ["Confirmed by", `${me.name} (${me.email})`], ["When", when(now)], ["In these words", VALID]], list = rows.map((q) => q.join(": ")).join("\n"), end = "Shannon, Radcrafters LLC, Long Beach, California";
+  const yours = opened ? "Your handoff is open, and everything in it is yours." : "The last step is the final payment. Once it clears, your handoff opens.", link = `<a href="${SITE}" style="color:inherit;font-weight:700">Go to your page</a>`;
+  ctx.waitUntil(Promise.all([
+    post(env, { from: env.MAIL_FROM || FROM, to: [env.MAIL_TO || TO], reply_to: me.email, subject: `Validated: ${p1.title}, ${p1.client}`, text: `${me.name} says everything looks right.\n\n${next}\n\n${list}`, html: page("Everything looks right.", p(esc(`${me.name} checked it all. ${next}`), 28), rows, "Keep this email. It’s your record that they checked it.") }),
+    post(env, { from: env.MAIL_FROM || FROM, to: [me.email], reply_to: env.MAIL_TO || TO, subject: `You confirmed it all works: ${p1.title}`, text: `Hi ${me.name.split(" ")[0]},\n\nThank you for checking everything. ${yours}\n\nHere’s a record for you.\n\n${list}\n\n${SITE}\n\n${end}`, html: page("Thank you for checking.", p(esc(`Hi ${me.name.split(" ")[0]},`), 16) + p(esc(`${yours} Here’s a record for you.`) + " " + link, 28), rows, "Questions? Just reply. It comes straight to me.<br>" + end) })
+  ]));
+  return reply({ ok: true, opened });
+}
 
 /* What a client can do on their own list: check things off, answer, comment, and ask for something new */
 async function clientItem(b, me, env, ctx, reply) {
@@ -569,7 +598,7 @@ async function people(b, me, env, reply) {
 async function showDesk(env, reply) {
   // Her front page shows everything that's new, so opening it counts as looking.
   await env.DB.prepare("UPDATE looks SET at = ? WHERE who = 'owner'").bind(Date.now()).run();
-  const [clients, who, projects, items, comments, memos, papers, notes, money, requests, wording] = await Promise.all([
+  const [clients, who, projects, items, comments, memos, papers, notes, money, requests, valid, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
@@ -580,12 +609,13 @@ async function showDesk(env, reply) {
     all(env.DB.prepare("SELECT about, person_id, MAX(at) AS at FROM notes GROUP BY about, person_id")),
     all(env.DB.prepare("SELECT id, project_id, label, cents, due, status, how, failed, paid_at, created, COALESCE(session LIKE 'cs_test_%', 0) AS test FROM payments ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT * FROM requests ORDER BY created DESC, rowid DESC LIMIT 300")),
+    all(env.DB.prepare(VALIDATED + " WHERE v.void = 0")),
     env.DB.prepare("SELECT body FROM wording WHERE id = 'project'").first()
   ]);
   const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
   return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, requests: requests.map((q) => ({ ...q, answers: JSON.parse(q.answers) })), clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
   })) });
 }
 
@@ -629,6 +659,8 @@ async function saveProject(b, env, reply) {
     const id = String(b.id);
     const r = await env.DB.batch([
       ...importList(b.data, id, env),
+      // Back to work? Then what they confirmed may no longer be true, so they'll be asked again.
+      ...(stage !== b.was && (stage === "agreement" || stage === "work") ? [env.DB.prepare("UPDATE validations SET void = 1 WHERE project_id = ?").bind(id)] : []),
       env.DB.prepare("UPDATE projects SET title = ?1, stage = CASE WHEN ?2 = ?5 THEN stage ELSE ?2 END, data = ?3 WHERE id = ?4").bind(title, stage, json, id, String(b.was || ""))
     ]);
     return r.pop().meta.changes ? reply({ ok: true, id, data }) : reply({ ok: false }, 404);
@@ -846,9 +878,9 @@ async function settle(s, env, ctx) {
   }
   const r = await env.DB.prepare("UPDATE payments SET status = 'paid', how = 'stripe', intent = ?, paid_at = ?, failed = NULL WHERE id = ? AND status IN ('due', 'processing')").bind(s.payment_intent, Date.now(), id).run();
   if (!r.meta.changes) return;
-  const started = await startWork(env, m.project_id), opened = !started && await openHandoff(env, m.project_id);
-  ctx.waitUntil(thanks(env, m, started, opened));
-  ctx.waitUntil(word(env, `${m.client} paid ${dollars(m.cents)}`, `That’s for ${m.project} (${m.label}).${opened ? " It was the last payment, so their handoff is open now." : ""}${started ? " Their project has moved to The work." : ""}`));
+  const started = await startWork(env, m.project_id), opened = !started && await openHandoff(env, m.project_id), check = !started && !opened && await onlyCheckLeft(env, m.project_id);
+  ctx.waitUntil(thanks(env, m, started, opened, check));
+  ctx.waitUntil(word(env, `${m.client} paid ${dollars(m.cents)}`, `That’s for ${m.project} (${m.label}).${opened ? " It was the last payment, so their handoff is open now." : ""}${check ? " It was the last payment. The handoff opens once they confirm that everything looks right." : ""}${started ? " Their project has moved to The work." : ""}`));
 }
 
 /* Once they've signed and paid whatever is due up front, the work starts by itself. A bank payment has to clear first. */
@@ -857,17 +889,20 @@ async function startWork(env, project) {
   return !!r.meta.changes;
 }
 
-/* Once it works and everything's paid, the handoff opens by itself. */
+/* All paid, but they haven't confirmed that it works yet */
+const onlyCheckLeft = async (env, project) => !!(await env.DB.prepare("SELECT id FROM projects WHERE id = ?1 AND stage = 'try' AND NOT EXISTS (SELECT 1 FROM validations WHERE project_id = ?1 AND void = 0) AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND status IN ('due', 'processing'))").bind(project).first());
+
+/* The handoff opens by itself once they've confirmed that everything works and it's all paid. */
 async function openHandoff(env, project) {
-  const r = await env.DB.prepare("UPDATE projects SET stage = 'handoff' WHERE id = ?1 AND stage = 'try' AND EXISTS (SELECT 1 FROM payments WHERE project_id = ?1) AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND status IN ('due', 'processing'))").bind(project).run();
+  const r = await env.DB.prepare("UPDATE projects SET stage = 'handoff' WHERE id = ?1 AND stage = 'try' AND EXISTS (SELECT 1 FROM validations WHERE project_id = ?1 AND void = 0) AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND status IN ('due', 'processing'))").bind(project).run();
   return !!r.meta.changes;
 }
 
 /* Tells everyone who signs and pays for the client that the money arrived. No sign-in link in this one, because people forward these to their bookkeeper. */
-async function thanks(env, m, started, opened) {
+async function thanks(env, m, started, opened, check) {
   const test = stripeMode(env) === "test", there = SITE;
   const people = await all(env.DB.prepare("SELECT name, email FROM people WHERE client_id = ? AND role = 'lead' AND seen IS NOT NULL").bind(m.client_id));
-  const next = started ? "That’s everything I need to begin, so your project has moved to The work." : opened ? "That was the last payment. Your handoff is open, and everything in it is yours." : "";
+  const next = started ? "That’s everything I need to begin, so your project has moved to The work." : opened ? "That was the last payment. Your handoff is open, and everything in it is yours." : check ? "That was the last payment. One step left: go to your page, check everything over and tell me it looks right. Then the handoff opens." : "";
   const rows = [["Amount", dollars(m.cents)], ["For", `${m.project} (${m.label})`], ["Paid", new Date().toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long" })], ["Paid to", "Radcrafters LLC"]];
   const where = "Your receipt is on your project page, under Agreement and payments.", note = "This is a test. No real money moved.";
   await Promise.all(people.map((x) => {

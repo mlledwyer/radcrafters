@@ -179,3 +179,6 @@ function writer(key, o) {
 }
 /* After a redraw, puts the reader back on the thing they were working on */
 const backTo = (id) => { const n = document.getElementById('i-' + id); if (n) n.focus({ preventScroll: true }); };
+
+/* The hello above the menu. Same hours as the logo's greeting. */
+const hello = (name) => { const h = new Date().getHours(), late = h < 5 || h >= 22; return el('div', { class: 'hi' }, el('span', { text: late ? 'Up late,' : h < 12 ? 'Good morning,' : h < 17 ? 'Good afternoon,' : 'Good evening,' }), el('b', { text: name.trim().split(/\s+/)[0] + (late ? '?' : '') })); };
