@@ -189,3 +189,7 @@ body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:b
 @media(max-width:1150px){.cols{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:860px){.bx main>.dash{grid-template-columns:minmax(0,1fr)}.side{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));min-height:0;padding:8px}.side hr,.side .sub{display:none}.side .has{display:contents}#fly,.has::after{display:none}.pane{min-height:60vh;padding:26px 20px 36px}.pane h1{font-size:34px}.tabs2 button{padding:0 12px}.dash .clients button{flex-direction:column;align-items:stretch}.dash .clients button>*{flex:none!important;max-width:100%}.under.in{margin-left:0}}
 .pane .stages p{margin-bottom:14px}.pane .strip2{margin:0 0 20px}
+.pane .now{margin:0 0 14px}.pane .pills+.now{margin-top:18px}.pane>.col+.col,.pane>.col+*{margin-top:44px}
+.pane .call{padding:24px 26px;border:3px solid var(--ink);border-radius:var(--r);max-width:900px}.pane .call p{margin:0 0 18px}
+.pane .deal{max-width:900px}.pane .col p{margin:0 0 16px}.pane .item p{margin:0}.pane .item .byline{margin-top:4px}.pane .paper p{margin:0 0 14px}.pane .col p.fine{margin:6px 0 0}
+.pane .phead p.now{margin:0 0 12px}.pane .item .need~.byline{margin-left:40px}

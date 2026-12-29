@@ -14,7 +14,7 @@
       history.replaceState(null, '', location.pathname);
       $('wait').textContent = 'One second. Letting you in.';
       const r = await call('/link', { k: key });
-      if (r.ok) return location.replace('project.html' + (/^[0-9a-f]+$/.test(r.project || '') ? '?p=' + r.project + '#agreement' : ''));
+      if (r.ok) return location.replace('project.html' + (/^[0-9a-f]+$/.test(r.project || '') ? '?p=' + r.project : ''));
       spent = true;
     }
     const me = await call('/me');
