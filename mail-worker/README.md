@@ -47,3 +47,9 @@ Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` 
 - Private notes (`memos`) are only ever read by `GET /desk`.
 - A pasted project can bring its lists along: `needs` (add `"ask": true` for a question), `plan` (Shannon's to-dos) and `did`.
 - Lists from before version 10 lived inside the project's data. The Worker moves them over by itself the first time it runs.
+
+## New requests
+
+- The five questions are saved in `requests` as well as emailed. If saving fails, the email still goes out.
+- Messages that read like a sales pitch (`PITCH`, a small score) go to the "aside" pile without an email. Nothing is deleted unless Shannon deletes it.
+- "Make them a client" puts what they wrote into the new project's private notes and removes the request.

@@ -4,7 +4,7 @@
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
 //      POST /code /enter /link /leave /item /looked /people /sign /tell /pay /paid /receipt      GET /me
-//      POST /desk/client /desk/project /desk/item /desk/memo /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
+//      POST /desk/client /desk/project /desk/item /desk/memo /desk/request /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
 //      POST /stripe    messages from Stripe, checked by signature
 // GET /health shows what's connected.
 // Secrets (set in Cloudflare, never in this file): RESEND_API_KEY, TURNSTILE_SECRET
@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 10 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 11 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -67,13 +67,15 @@ async function send(request, env, ctx, reply) {
 
   const rows = answers.concat([["Name", name], ["Email", email], ["Website", site || "Not given"]]);
   const text = rows.map(([k, v]) => `${k}\n${v}`).join("\n\n"), me = env.MAIL_TO || TO;
-  const sent = await post(env, {
+  const pitch = salesPitch(answers.map((a) => a[1]).concat(name, site).join("\n")), saved = await keepRequest(env, { name, email, site, answers, pitch });
+  // A sales pitch waits on the desk without an email. If it couldn't be saved, the email goes out anyway, so nothing is ever lost.
+  const sent = (pitch && saved) || await post(env, {
     from: env.MAIL_FROM || FROM, to: [me], reply_to: email,
     subject: `${name}: ${line(answers[0][1], 80)}`,
     text: `${text}\n\n---\nFrom the five questions on your site. Reply to this email to answer ${name}.`,
-    html: page(`${name} needs a hand.`, "", rows, "Hit reply. It goes straight to them.")
+    html: page(`${name} needs a hand.`, "", rows, saved ? "Hit reply and it goes straight to them. It’s on your desk too, under New requests." : "Hit reply. It goes straight to them.")
   });
-  if (!sent) return reply({ ok: false }, 502);
+  if (!sent && !saved) return reply({ ok: false }, 502);
 
   // Their copy. If it can't be delivered, the request has still reached Shannon, so the site doesn't show an error.
   const copy = post(env, {
@@ -85,6 +87,27 @@ async function send(request, env, ctx, reply) {
   });
   if (ctx && ctx.waitUntil) ctx.waitUntil(copy); else await copy;
   return reply({ ok: true });
+}
+
+/* Reads like someone selling something? It has to be offering something, with one unmistakable selling phrase plus something else,
+   so a client who says "my SEO person disappeared" isn't mistaken for one. */
+const PITCH = [
+  [2, /white[\s-]?label/i], [2, /guest[\s-]?post/i], [2, /link[\s-]?building/i], [2, /domain authority|\bDA\s?\d{2}/], [2, /(#\s?1|first page|page one|page 1|top)( spot| position| ranking)?s? (on|of|in) google/i],
+  [2, /\bwe('re| are)? (an? |the )?[\w\s,-]{0,40}(agency|company|firm|team) ((that|which|and we) (offer|provide|speciali[sz]e|help)|speciali[sz]ing|offering|providing)/i], [2, /\bwe('re| are) (an? |the )?[\w\s,-]{0,30}(seo|web|digital|marketing|software|it) [\w\s]{0,20}(agency|company|firm|team) based in/i], [2, /(free|no[\s-]cost|complimentary) (seo |website |site )?(audit|analysis|proposal|mock-?up)/i],
+  [2, /(can|could|may|shall) (i|we) (send|share) (you )?(a |our |some |the )?(quote|pricing|price list|proposal|portfolio|packages|samples)/i], [2, /(outsourc\w+|offshore|dedicated) (partner|team|developers?|your|seo|web)/i],
+  [1, /\bseo\b/i], [1, /backlinks?/i], [1, /\bwe (offer|provide|speciali[sz]e|help (businesses|companies|agencies|brands))/i], [1, /\bour (services|packages|experts|developers|seo team)/i],
+  [1, /(came across|visited|reviewed|was (on|looking at)|found) your (web)?site/i], [1, /affordable|competitive (price|pricing|rates)|best price/i], [1, /(grow|boost|scale) your (business|sales|revenue|traffic|agency)/i],
+  [1, /(increase|more|drive|organic) (your )?(organic )?(traffic|leads)/i], [1, /partnership|collaborat/i], [1, /lead generation|digital marketing|social media marketing/i], [1, /web (design|development) (services|company)|app development/i]
+];
+const OFFER = /\bwe (offer|provide|speciali[sz]e|help (businesses|companies|agencies|brands|you))|\bwe('re| are) [\w\s,-]{0,50}(agency|company|firm|team) [\w\s]{0,20}(offering|providing|speciali[sz]ing|based in)|(can|could|may|shall|let) (i|we|me|us) (send|share)|accept (paid )?(guest|sponsored)|free (seo |website |site )?(audit|analysis|proposal)|outsourc\w+ your/i;
+const salesPitch = (t) => { const text = t.replace(/’/g, "'"); const hits = PITCH.filter((x) => x[1].test(text)).map((x) => x[0]); return OFFER.test(text) && hits.includes(2) && hits.reduce((a, b) => a + b, 0) >= 3; };
+async function keepRequest(env, q) {
+  if (!env.DB) return false;
+  try {
+    await tables(env);
+    const r = await env.DB.prepare("INSERT INTO requests (id, name, email, site, answers, pile, sorted, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(random(8), q.name, q.email, q.site, JSON.stringify(q.answers), q.pitch ? "aside" : "new", q.pitch ? 1 : 0, Date.now()).run();
+    return !!r.meta.changes;
+  } catch (e) { console.log("request", String(e)); return false; }
 }
 
 async function human(request, env, token) {
@@ -163,6 +186,8 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS looks (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, who TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, pinged INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, who))",
   // Shannon's private notes. Only the desk ever reads this table.
   "CREATE TABLE IF NOT EXISTS memos (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL)",
+  // What people send through the five questions. pile: new, or aside for sales pitches and anything Shannon puts there.
+  "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, site TEXT NOT NULL, answers TEXT NOT NULL, pile TEXT NOT NULL, sorted INTEGER NOT NULL DEFAULT 0, replied_at INTEGER, created INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS links_person ON links (person_id)",
   "CREATE INDEX IF NOT EXISTS notes_person ON notes (person_id, about)",
   "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
@@ -242,6 +267,7 @@ async function portal(url, request, env, ctx, reply) {
     if (!get && path === "/desk/project") return saveProject(b, env, reply);
     if (!get && path === "/desk/item") return deskItem(b, env, ctx, reply);
     if (!get && path === "/desk/memo") return saveMemo(b, env, reply);
+    if (!get && path === "/desk/request") return deskRequest(b, env, reply);
     if (!get && path === "/desk/remove") return remove(b, env, reply);
     if (!get && path === "/desk/agreement") return offer(b, env, reply);
     if (!get && path === "/desk/withdraw") return withdraw(b, env, reply);
@@ -447,6 +473,27 @@ async function deskItem(b, env, ctx, reply) {
   return reply({ ok: false, late: true }, 409);
 }
 
+/* What Shannon does with a request: answer it, put it aside, bring it back, or delete it */
+async function deskRequest(b, env, reply) {
+  if (b.act === "empty") { await env.DB.prepare("DELETE FROM requests WHERE pile = 'aside'").run(); return reply({ ok: true }); }
+  const q = await env.DB.prepare("SELECT * FROM requests WHERE id = ?").bind(String(b.id || "")).first();
+  if (!q) return reply({ ok: false, late: true }, 404);
+  if (b.act === "aside" || b.act === "back") await env.DB.prepare("UPDATE requests SET pile = ?, sorted = 0 WHERE id = ?").bind(b.act === "aside" ? "aside" : "new", q.id).run();
+  else if (b.act === "delete") await env.DB.prepare("DELETE FROM requests WHERE id = ?").bind(q.id).run();
+  else if (b.act === "reply") {
+    const text = long(b.text, 8000), hi = `Hi ${q.name.split(" ")[0]},`, foot = "Just reply. It comes straight to me.<br><br>Shannon, Radcrafters LLC<br>Long Beach, California", said = JSON.parse(q.answers);
+    if (!text) return reply({ ok: false }, 400);
+    const sent = await post(env, {
+      from: env.MAIL_FROM || FROM, to: [q.email], reply_to: env.MAIL_TO || TO, subject: "About what you sent me",
+      text: `${hi}\n\n${text}\n\nShannon\n\n---\nWhat you sent me\n\n${said.map((a) => a.join("\n")).join("\n\n")}\n\n---\n${foot.replace(/<br>/g, "\n")}`,
+      html: page("Thanks for writing.", p(esc(hi), 16) + `<p style="margin:0 0 24px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</p>` + p("Shannon", 32) + p("<b>What you sent me</b>", 16), said, foot, text.slice(0, 120))
+    });
+    if (!sent) return reply({ ok: false }, 502);
+    await env.DB.prepare("UPDATE requests SET replied_at = ?, pile = 'new' WHERE id = ?").bind(Date.now(), q.id).run();
+  } else return reply({ ok: false }, 400);
+  return reply({ ok: true });
+}
+
 async function saveMemo(b, env, reply) {
   const r = await env.DB.prepare("INSERT OR REPLACE INTO memos (project_id, body) SELECT id, ? FROM projects WHERE id = ?").bind(long(b.body, 20000), String(b.project || "")).run();
   return r.meta.changes ? reply({ ok: true }) : reply({ ok: false }, 404);
@@ -522,7 +569,7 @@ async function people(b, me, env, reply) {
 async function showDesk(env, reply) {
   // Her front page shows everything that's new, so opening it counts as looking.
   await env.DB.prepare("UPDATE looks SET at = ? WHERE who = 'owner'").bind(Date.now()).run();
-  const [clients, who, projects, items, comments, memos, papers, notes, money, wording] = await Promise.all([
+  const [clients, who, projects, items, comments, memos, papers, notes, money, requests, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
@@ -531,11 +578,12 @@ async function showDesk(env, reply) {
     all(env.DB.prepare("SELECT project_id, body FROM memos")),
     all(env.DB.prepare("SELECT * FROM agreements WHERE status <> 'withdrawn' ORDER BY from_at DESC, rowid DESC")),
     all(env.DB.prepare("SELECT about, person_id, MAX(at) AS at FROM notes GROUP BY about, person_id")),
-    all(env.DB.prepare("SELECT id, project_id, label, cents, due, status, how, failed, paid_at FROM payments ORDER BY created, rowid")),
+    all(env.DB.prepare("SELECT id, project_id, label, cents, due, status, how, failed, paid_at, created, COALESCE(session LIKE 'cs_test_%', 0) AS test FROM payments ORDER BY created, rowid")),
+    all(env.DB.prepare("SELECT * FROM requests ORDER BY created DESC, rowid DESC LIMIT 300")),
     env.DB.prepare("SELECT body FROM wording WHERE id = 'project'").first()
   ]);
   const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
-  return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
+  return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, requests: requests.map((q) => ({ ...q, answers: JSON.parse(q.answers) })), clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
     projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
   })) });
@@ -545,11 +593,17 @@ async function addClient(b, env, reply) {
   const name = line(b.name, 120), person = line(b.person, 120), email = line(b.email, 200).toLowerCase(), title = line(b.title, 120);
   if (!name || !person || !title || !EMAIL.test(email)) return reply({ ok: false }, 400);
   if (email === OWNER || await env.DB.prepare("SELECT id FROM people WHERE email = ?").bind(email).first()) return reply({ ok: false, taken: true }, 409);
-  const id = random(8), now = Date.now();
+  const id = random(8), now = Date.now(), project = random(8);
+  // Made from a request? What they wrote goes into the project's private notes, and the request has done its job.
+  const q = b.request ? await env.DB.prepare("SELECT * FROM requests WHERE id = ?").bind(String(b.request)).first() : null;
   await env.DB.batch([
     env.DB.prepare("INSERT INTO clients (id, name, created) VALUES (?, ?, ?)").bind(id, name, now),
     env.DB.prepare("INSERT INTO people (id, client_id, name, email, role, created) VALUES (?, ?, ?, ?, 'lead', ?)").bind(random(8), id, person, email, now),
-    env.DB.prepare("INSERT INTO projects (id, client_id, title, stage, data, created) VALUES (?, ?, ?, 'agreement', ?, ?)").bind(random(8), id, title, JSON.stringify(clean({})), now)
+    env.DB.prepare("INSERT INTO projects (id, client_id, title, stage, data, created) VALUES (?, ?, ?, 'agreement', ?, ?)").bind(project, id, title, JSON.stringify(clean({})), now),
+    ...(q ? [
+      env.DB.prepare("INSERT INTO memos (project_id, body) VALUES (?, ?)").bind(project, `What they sent on ${new Date(q.created).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long" })}${q.site ? `\nWebsite: ${q.site}` : ""}\n\n${JSON.parse(q.answers).map((a) => a.join("\n")).join("\n\n")}`),
+      env.DB.prepare("DELETE FROM requests WHERE id = ?").bind(q.id)
+    ] : [])
   ]);
   return reply({ ok: true, id });
 }
@@ -707,6 +761,8 @@ function signedMail(env, a, where, to, back) {
 /* ---------- Payments ---------- */
 
 const stripeMode = (env) => (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ? "off" : /^[rs]k_live_/.test(env.STRIPE_SECRET_KEY) ? "live" : "test");
+// A checkout opened while testing can't be found with live keys, so it's treated as if it had run out.
+const leftover = (env, m) => stripeMode(env) === "live" && /^cs_test_/.test(m.session || "");
 const dollars = (cents) => "$" + (cents / 100).toLocaleString("en-US", cents % 100 ? { minimumFractionDigits: 2 } : {});
 
 /* Calls Stripe. A body means POST, sent the way Stripe wants it: a[b][0]=c */
@@ -737,7 +793,7 @@ async function pay(b, me, request, env, reply) {
   let turn = m.turn;
   if (m.session) {
     // One payment only ever has one open checkout, so two people can't both pay it.
-    const s = await stripe(env, "checkout/sessions/" + m.session);
+    const s = leftover(env, m) ? { status: "expired" } : await stripe(env, "checkout/sessions/" + m.session);
     if (s.status === "open") return reply({ ok: true, url: s.url });
     if (s.status === "complete" && !m.failed) return reply({ ok: false, done: true }, 409);
     turn = m.turn + 1;
@@ -759,7 +815,7 @@ async function paid(b, me, env, ctx, reply) {
   if (stripeMode(env) === "off") return reply({ ok: false, off: true }, 503);
   const m = await env.DB.prepare(MONEY).bind(String(b.payment || "")).first();
   if (!m || (!me.owner && m.client_id !== me.client_id)) return reply({ ok: false }, 404);
-  if (m.status === "due" && m.session && !m.failed) await settle(await stripe(env, "checkout/sessions/" + m.session), env, ctx);
+  if (m.status === "due" && m.session && !m.failed && !leftover(env, m)) await settle(await stripe(env, "checkout/sessions/" + m.session), env, ctx);
   return reply({ ok: true, now: (await env.DB.prepare("SELECT status FROM payments WHERE id = ?").bind(m.id).first()).status });
 }
 
@@ -871,7 +927,7 @@ async function deskPayment(b, env, ctx, reply) {
     return r.meta.changes ? reply({ ok: true }) : reply({ ok: false, late: true }, 409);
   }
   if ((b.act !== "remove" && b.act !== "mark") || m.status !== "due") return reply({ ok: false, late: true }, 409);
-  if (m.session && !m.failed && stripeMode(env) !== "off") {
+  if (m.session && !m.failed && stripeMode(env) !== "off" && !leftover(env, m)) {
     // Close their checkout first. If it can't be closed because they've just paid, leave the payment alone.
     const s = await stripe(env, "checkout/sessions/" + m.session);
     if (s.status === "open") await stripe(env, `checkout/sessions/${m.session}/expire`, {});

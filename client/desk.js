@@ -2,21 +2,21 @@
 (() => {
   const app = document.getElementById('app');
   document.getElementById('who').textContent = 'Your desk';
-  let clients = [], unsaved = false, wording = '', own = false, stripe = '', justSigned = '';
+  let clients = [], requests = null, from = null, unsaved = false, wording = '', own = false, stripe = '', justSigned = '';
   addEventListener('beforeunload', (e) => { if (unsaved) e.preventDefault(); });
 
   const input = (label, value, props) => { const i = el(props && props.rows ? 'textarea' : 'input', { ...(props && props.rows ? {} : { type: 'text' }), autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true', 'data-bwignore': true, ...props, value: value || '' }); return { i, box: el('label', { class: props && props.cls }, label, i) }; };
 
   function adder() {
-    const f = { name: input('Business name', '', { maxlength: 120 }), title: input('What’s the project called?', '', { maxlength: 120, placeholder: 'Moving your email' }), person: input('Who’s your main person there?', '', { maxlength: 120 }), email: input('Their email', '', { type: 'email', maxlength: 200 }) };
+    const q = from, f = { name: input('Business name', '', { maxlength: 120 }), title: input('What’s the project called?', '', { maxlength: 120, placeholder: 'Moving your email' }), person: input('Who’s your main person there?', q && q.name, { maxlength: 120 }), email: input('Their email', q && q.email, { type: 'email', maxlength: 200 }) };
     const err = el('p', { class: 'err', role: 'alert' });
     return el('form', { class: 'fill', novalidate: true, onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
       const v = Object.fromEntries(Object.keys(f).map((k) => [k, f[k].i.value.trim()]));
       if (!v.name || !v.title || !v.person) { err.textContent = 'Please fill in all four.'; return; }
       if (!/^\S+@\S+\.\S+$/.test(v.email)) { err.textContent = 'That email doesn’t look quite right.'; return; }
-      const r = await call('/desk/client', v);
-      if (r.ok) { unsaved = false; see({ at: 'client', c: r.id }); await get(); note('Added. They can sign in now. Email them the link when you’re ready.'); }
+      const r = await call('/desk/client', q ? { ...v, request: q.id } : v);
+      if (r.ok) { unsaved = false; from = null; see({ at: 'client', c: r.id }); await get(); note(q ? 'Added. What they wrote is in Notes, and only you can see it.' : 'Added. They can sign in now. Email them the link when you’re ready.'); }
       else if (!gone(r)) err.textContent = r.taken ? 'That email is already set up for a client.' : OOPS;
     } }, f.name.box, f.title.box, f.person.box, f.email.box, err, el('button', { class: 'act', text: 'Add them' }));
   }
@@ -250,9 +250,82 @@
     const news = jobs.flatMap((j) => each(j, (i) => i.flag, (i) => ({ at: i.flag_at, n: line(j, i.id, i.flag_who + ' ' + FLAGS[i.flag].replace(' this', ' something'), i.flag === 'answered' ? i.answer : i.flag === 'said' && i.comments.length ? i.comments[i.comments.length - 1].body : i.text) }))).sort((a, b) => b.at - a.at).map((x) => x.n);
     const wait = jobs.map((j) => { const n = each(j, (i) => i.side === 'them' && i.status === 'open', (i) => i).length, on = j.p.stage !== 'agreement', sign = j.p.papers.some((a) => a.status === 'sent'), owed = j.p.payments.filter((m) => m.status === 'due' && j.p.papers.some((a) => a.status === 'signed') && (m.due === 'now' || j.p.stage === 'try' || j.p.stage === 'handoff')).reduce((t, m) => t + m.cents, 0);
       const words = [sign ? 'Sign the agreement' : '', owed ? 'Pay ' + dollars(owed) : '', on && n ? (n === 1 ? '1 thing on their list' : n + ' things on their list') : ''].filter(Boolean); return words.length ? line(j, null, j.c.name, words.join('. '), sign ? 'agreement' : owed ? 'payments' : 'work') : null; }).filter(Boolean);
-    const mine = jobs.filter((j) => j.p.stage !== 'agreement').flatMap((j) => each(j, (i) => i.side === 'you' && i.status === 'open', (i) => line(j, i.id, i.text, '')));
+    const mine = jobs.flatMap((j) => each(j, (i) => i.side === 'you' && i.status === 'open', (i) => line(j, i.id, i.text, '')));
     return { news, wait, mine };
   }
+
+  /* People who wrote in through the site */
+  function inbox() {
+    const act = async (body, done) => { const r = await call('/desk/request', body); if (r.ok || r.late) { await get(); note(r.late ? 'That one just changed. Here’s where it is now.' : done); return null; } return r; };
+    const btn = (label, body, done) => { const b = el('button', { type: 'button', class: 'plain', text: label, onclick: async () => { b.disabled = true; const r = await act(body, done); b.disabled = false; if (r && !gone(r)) note(OOPS); } }); return b; };
+    const aside = view.pile === 'aside', now = requests.filter((q) => q.pile === 'new'), off = requests.filter((q) => q.pile === 'aside');
+    const one = (q) => {
+      const w = writer('req:' + q.id, { open: q.replied_at ? 'Write again' : 'Write back', rows: 6, label: 'Your message to ' + q.name, about: 'This goes to ' + q.email + ' from your address, with a copy of what they sent under it. Their answer comes to your inbox.', send: 'Send it', run: (text) => act({ act: 'reply', id: q.id, text }, 'Sent.') });
+      const site = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(q.site) ? el('a', { href: (/^https?:/i.test(q.site) ? '' : 'https://') + q.site, target: '_blank', rel: 'noopener noreferrer', text: q.site }) : q.site;
+      return el('li', { class: 'req', id: 'r-' + q.id }, el('h3', { text: q.name }), el('p', { class: 'byline' }, q.email + (q.site ? ', ' : ''), site || null, '. ' + short(q.created) + (q.replied_at ? '. You wrote back ' + short(q.replied_at) : '')),
+        el('dl', {}, q.answers.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { class: 'keep', text: v })))),
+        el('div', { class: 'acts' }, aside ? [btn('Move to new requests', { act: 'back', id: q.id }, 'Moved to new requests.'), sure('Delete', 'Yes, delete it for good', async () => { const r = await act({ act: 'delete', id: q.id }, 'Deleted.'); if (r && !gone(r)) note(OOPS); })]
+          : [el('button', { type: 'button', class: 'act slim', text: 'Make them a client', onclick: () => { from = q; go({ at: 'add' }); } }), w.btn, btn('Not for me', { act: 'aside', id: q.id }, 'Put aside.')]), aside ? null : w.form);
+    };
+    const list = aside ? off : now;
+    return [el('div', { class: 'pills', role: 'group', 'aria-label': 'Which messages to show' }, [['', 'New (' + now.length + ')'], ['aside', 'Set aside (' + off.length + ')']].map(([k, t]) => el('button', { type: 'button', 'aria-pressed': String((view.pile || '') === k), text: t, onclick: () => { view.pile = k; draw(); } }))),
+      aside ? el('p', { class: 'fine', text: 'Sales pitches land here by themselves, without an email. So does anything you mark “Not for me.”' }) : null,
+      list.length ? el('ul', { class: 'reqs' }, list.map(one)) : el('p', { text: aside ? 'Nothing here.' : 'Nobody new right now. When someone answers the questions on your site, they’ll show up here.' }),
+      aside && off.length ? el('div', { class: 'danger' }, sure('Delete all of these', 'Yes, delete all ' + off.length + ' for good', async () => { const r = await act({ act: 'empty' }, 'Deleted.'); if (r && !gone(r)) note(OOPS); })) : null];
+  }
+
+  /* Where every project stands. It reads the real signatures and payments, so there's nothing to keep up to date. */
+  function board() {
+    const paidFor = (p, due) => {
+      const m = p.payments.filter((x) => x.due === due && x.status !== 'refunded'), owed = m.filter((x) => x.status === 'due').reduce((t, x) => t + x.cents, 0), coming = m.some((x) => x.status === 'processing');
+      return !m.length ? ['', 'None'] : owed ? [p.papers.some((a) => a.status === 'signed') && (due === 'now' || p.stage === 'try' || p.stage === 'handoff') ? 'now' : '', dollars(owed) + ' due'] : coming ? ['now', 'On its way'] : ['done', 'Paid'];
+    };
+    const cells = (p) => {
+      const signed = p.papers.some((a) => a.status === 'signed'), sent = p.papers.some((a) => a.status === 'sent'), mine = (p.items || []).filter((i) => i.side === 'you' && i.status === 'open').length, theirs = (p.items || []).filter((i) => i.side === 'them' && i.status === 'open').length;
+      return [['agreement', 'Agreement', signed ? ['done', 'Signed'] : sent ? ['now', 'Waiting on them'] : [p.stage === 'agreement' ? 'now' : '', 'Not sent']], ['payments', 'First payment', paidFor(p, 'now')],
+        ['work', 'The work', p.stage === 'agreement' ? ['', 'Not started'] : p.stage === 'handoff' ? ['done', 'Done'] : p.stage === 'try' ? ['now', 'They’re trying it'] : ['now', mine ? mine + ' for you' : theirs ? theirs + ' for them' : 'Under way']],
+        ['payments', 'Last payment', paidFor(p, 'works')], ['handoff', 'Handoff', p.stage === 'handoff' ? ['done', 'All theirs'] : ['', 'Not yet']]];
+    };
+    const HEAD = ['Project', 'Agreement', 'First payment', 'The work', 'Last payment', 'Handoff'];
+    return el('table', { class: 'board' }, el('thead', {}, el('tr', {}, HEAD.map((h) => el('th', { scope: 'col', text: h })))), el('tbody', {}, clients.flatMap((c) => (c.projects.length ? c.projects : [null]).map((p) => el('tr', {},
+      el('th', { scope: 'row' }, el('button', { type: 'button', onclick: () => go({ at: 'client', c: c.id, p: p ? p.id : null }) }, el('b', { text: c.name }), el('span', { text: p ? p.title : 'No project yet' }))),
+      p ? cells(p).map(([tab, head, [state, words]]) => el('td', {}, el('button', { type: 'button', class: 'cell' + (state ? ' is-' + state : ''), onclick: () => go({ at: 'client', c: c.id, p: p.id, tab }) }, el('i', { text: head }), words))) : el('td', { colspan: 5 }))))));
+  }
+
+  /* Every payment from every client */
+  function till() {
+    const year = new Date().getFullYear(), live = stripe === 'live', sum = (l) => l.reduce((t, x) => t + x.m.cents, 0);
+    const rows = clients.flatMap((c) => c.projects.flatMap((p) => p.payments.map((m) => ({ c, p, m })))).filter((x) => !(live && x.m.test && x.m.status !== 'due'));
+    const ready = (x) => x.p.papers.some((a) => a.status === 'signed') && (x.m.due === 'now' || x.p.stage === 'try' || x.p.stage === 'handoff');
+    const owed = rows.filter((x) => x.m.status === 'due' && ready(x)), way = rows.filter((x) => x.m.status === 'processing'), later = rows.filter((x) => x.m.status === 'due' && !ready(x)), paid = rows.filter((x) => x.m.status === 'paid').sort((a, b) => b.m.paid_at - a.m.paid_at), back = rows.filter((x) => x.m.status === 'refunded'), mine = paid.filter((x) => new Date(x.m.paid_at).getFullYear() === year);
+    const table = (title, list, words) => (list.length ? el('section', { class: 'col' }, el('h3', { text: title }), el('ul', { class: 'clients' }, list.map((x) => el('li', {}, el('button', { type: 'button', onclick: () => go({ at: 'client', c: x.c.id, p: x.p.id, tab: 'payments' }) }, el('b', { text: x.c.name }), el('span', { class: 'cut', text: x.p.title + ': ' + x.m.label }), el('span', { class: 'where', text: words(x) }), el('strong', { text: dollars(x.m.cents) })))))) : null);
+    return [stripe === 'test' ? el('p', { class: 'strip2', text: 'Stripe is in test mode, so these payments are pretend. They’ll leave this page when you go live.' }) : null,
+      el('dl', { class: 'tiles' }, [['Owed to you now', sum(owed)], ['Coming up', sum(later) + sum(way)], ['Paid in ' + year, sum(mine)]].map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: dollars(v) })))),
+      table('Owed to you now', owed, (x) => (x.m.failed ? 'Bank payment didn’t go through' : 'Waiting on them')), table('On its way', way, () => 'From their bank'), table('Coming up', later, (x) => (x.m.due === 'works' ? 'When it works' : 'Once they sign')),
+      table('Paid', paid, (x) => short(x.m.paid_at) + (new Date(x.m.paid_at).getFullYear() === year ? '' : ', ' + new Date(x.m.paid_at).getFullYear()) + (x.m.how === 'other' ? ', marked by you' : '')), table('Refunded', back, () => 'Refunded'), rows.length ? null : el('p', { text: 'No payments yet. You set them inside each project, under Payments.' })];
+  }
+
+  /* Her list, for every client: check off or add without opening a project */
+  function chores() {
+    const jobs = clients.flatMap((c) => c.projects.map((p) => ({ c, p }))).filter((j) => j.p.items);
+    if (!jobs.length) return el('p', { class: 'fine', text: 'Add a client first, then your list lives here.' });
+    const text = input('Add something you’ll do', drafts.get('add:quick'), { maxlength: 2000, oninput: () => { text.i.value ? drafts.set('add:quick', text.i.value) : drafts.delete('add:quick'); } }), which = el('select', { onchange: () => { last = which.value; } }, jobs.map((j) => el('option', { value: j.p.id, text: j.c.name + (j.c.projects.length > 1 ? ', ' + j.p.title : '') }))), err = el('p', { class: 'err', role: 'alert' });
+    if (jobs.some((j) => j.p.id === last)) which.value = last;
+    const form = el('form', { class: 'fill quick three', autocomplete: 'off', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      const v = text.i.value.trim();
+      if (!v) { err.textContent = 'Type something first.'; return; }
+      drafts.delete('add:quick'); last = which.value;
+      const r = await item({ act: 'add', project: which.value, side: 'you', text: v }, null, 'Added.');
+      if (r) { drafts.set('add:quick', v); if (!r.stay && !gone(r)) err.textContent = OOPS; } else { const n = app.querySelector('.three input'); if (n) n.focus({ preventScroll: true }); }
+    } }, text.box, el('label', {}, 'For', which), el('button', { class: 'act slim', text: 'Add it' }), err);
+    const list = jobs.flatMap((j) => j.p.items.filter((i) => i.side === 'you' && i.status === 'open').map((i) => {
+      const box = el('input', { type: 'checkbox', 'aria-label': 'Done: ' + i.text, onchange: async () => { box.disabled = true; const r = await item({ act: 'check', id: i.id }, null, 'Done. Nice.'); if (r) { box.disabled = false; box.checked = false; if (!r.stay && !gone(r)) note(OOPS); } } });
+      return el('li', { class: 'chore' }, box, el('button', { type: 'button', onclick: () => go({ at: 'client', c: j.c.id, p: j.p.id, tab: 'work' }, i.id) }, el('b', { text: i.text }), el('span', { class: 'where', text: j.c.name + (j.c.projects.length > 1 ? ', ' + j.p.title : '') })));
+    }));
+    return [form, list.length ? el('ul', { class: 'clients' }, list) : el('p', { text: 'Nothing on your list.' })];
+  }
+  let last = '';
 
   /* A new project only needs a name to start */
   function another(c) {
@@ -285,17 +358,18 @@
     const h = location.hash, m = /^#p=([0-9a-f]+)(?:&t=(\w*))?$/.exec(h), n = /^#c=([0-9a-f]+)$/.exec(h);
     if (m) { const c = clients.find((x) => x.projects.some((p) => p.id === m[1])); return c ? { at: 'client', c: c.id, p: m[1], tab: m[2] } : { at: 'activity' }; }
     if (n) return { at: 'client', c: n[1] };
-    return { at: ['mine', 'clients', 'add', 'wording'].includes(h.slice(1)) ? h.slice(1) : 'activity' };
+    return { at: ['requests', 'mine', 'clients', 'money', 'add', 'wording'].includes(h.slice(1)) ? h.slice(1) : 'activity' };
   }
   /* Remembers the place in the address, so refresh and the back button work */
   function see(v) { view = v; if (address(v) !== location.hash) history.pushState(null, '', address(v)); }
   function go(v, id) {
     if (!leave()) return;
+    if (v.at !== 'add') from = null;
     unsaved = false; folds.delete('move'); see(v); fly(false); draw();
     const n = id && document.getElementById('i-' + id);
     if (n) { n.scrollIntoView({ block: 'center' }); backTo(id); }
     else { scrollTo(0, 0); const t = app.querySelector('.pane h1'); if (t) t.focus({ preventScroll: true }); }
-    if (v.at === 'activity' || v.at === 'mine') get();
+    if (['activity', 'requests', 'mine', 'money'].includes(v.at)) get();
   }
   addEventListener('popstate', () => {
     if (!leave()) { history.pushState(null, '', address(view)); return; }
@@ -308,12 +382,12 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fly(false); });
 
   function menu(now) {
-    const b = (at, text, n) => el('button', { type: 'button', 'aria-current': view.at === at ? 'page' : null, onclick: () => go({ at }) }, el('span', { text }), n ? el('em', { text: String(n), 'aria-label': n + (at === 'activity' ? ' new' : ' to do') }) : null);
+    const b = (at, text, n) => el('button', { type: 'button', 'aria-current': view.at === at ? 'page' : null, onclick: () => go({ at }) }, el('span', { text }), n ? el('em', { text: String(n), 'aria-label': n + (at === 'mine' ? ' to do' : ' new') }) : null);
     const news = (c) => c.projects.reduce((t, p) => t + (p.items || []).filter((i) => i.flag).length, 0), here = view.at === 'client' && clients.find((c) => c.id === view.c);
     const pop = clients.length ? el('div', { id: 'fly', hidden: true }, clients.map((c) => el('button', { type: 'button', 'aria-current': here === c ? 'true' : null, onclick: () => go({ at: 'client', c: c.id }) }, el('span', { text: c.name }), news(c) ? el('em', { text: String(news(c)) }) : null))) : null;
     const over = (on) => (e) => { if (e.pointerType !== 'mouse') return; clearTimeout(away); if (on) fly(true); else away = setTimeout(() => fly(false), 250); };
-    return el('nav', { class: 'side', 'aria-label': 'Your desk' }, el('div', { class: 'stick' }, b('activity', 'Client activity', now.news.length), b('mine', 'Your list', now.mine.length),
-      el('div', { class: 'has', onpointerenter: over(true), onpointerleave: over(false) }, b('clients', 'Clients'), pop), here ? el('button', { type: 'button', class: 'sub', 'aria-current': 'page', onclick: () => go({ at: 'client', c: here.id }), text: here.name }) : null,
+    return el('nav', { class: 'side', 'aria-label': 'Your desk' }, el('div', { class: 'stick' }, b('activity', 'Client activity', now.news.length), requests ? b('requests', 'New requests', requests.filter((q) => q.pile === 'new' && !q.replied_at).length) : null, b('mine', 'Your list', now.mine.length),
+      el('div', { class: 'has', onpointerenter: over(true), onpointerleave: over(false) }, b('clients', 'Clients'), pop), here ? el('button', { type: 'button', class: 'sub', 'aria-current': 'page', onclick: () => go({ at: 'client', c: here.id }), text: here.name }) : null, stripe ? b('money', 'Money') : null,
       el('hr'), b('add', 'Add a client'), wording ? b('wording', 'Standard agreement') : null));
   }
 
@@ -348,14 +422,16 @@
   function draw() {
     const now = today(), head = (t, about) => el('header', { class: 'phead' }, el('h1', { tabindex: '-1', text: t }), about ? el('p', { text: about }) : null);
     const list = (items, empty) => (items.length ? el('ul', { class: 'clients' }, items) : el('p', { class: 'fine', text: empty }));
-    if (!clients.length && view.at !== 'wording') view = { at: 'add' };
+    if ((!clients.length && !['wording', 'requests'].includes(view.at)) || (view.at === 'requests' && !requests)) view = { at: clients.length ? 'activity' : requests && requests.some((q) => q.pile === 'new') && !from ? 'requests' : 'add' };
     const c = view.at === 'client' && clients.find((x) => x.id === view.c);
     if (view.at === 'client' && !c) view = { at: 'clients' };
     const body = c ? client(c) : {
       activity: () => [head('Client activity'), el('section', { class: 'col' }, el('h3', { text: 'New from your clients' }), list(now.news, 'Nothing new. Nobody needs you right now.')), el('section', { class: 'col' }, el('h3', { text: 'Waiting on them' }), list(now.wait, 'You’re not waiting on anyone.'))],
-      mine: () => [head('Your list', 'Everything you’ve said you’ll do, for every client.'), list(now.mine, 'Nothing on your list.')],
-      clients: () => [head('Clients'), list(clients.map((x) => el('li', {}, el('button', { type: 'button', onclick: () => go({ at: 'client', c: x.id }) }, el('b', { text: x.name }), el('span', { class: 'where', text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))), '')],
-      add: () => [head(clients.length ? 'Add a client' : 'Add your first client'), adder(), paster()],
+      mine: () => [head('Your list', 'Everything you’ve said you’ll do, for every client.'), chores()].flat(),
+      requests: () => [head('New requests'), inbox()].flat(),
+      money: () => [head('Money'), till()].flat(),
+      clients: () => [head('Clients', 'Where every project stands. Click any box to go there.'), board()],
+      add: () => [head(from ? 'Make ' + from.name + ' a client' : clients.length ? 'Add a client' : 'Add your first client', from ? 'Name the business and the project. What they wrote goes into your private notes.' : null), adder(), from ? null : paster()].filter(Boolean),
       wording: () => [head('Standard agreement'), standard()]
     }[view.at]();
     const old = document.getElementById('fly'), out = old && !old.hidden && old.matches(':hover');
@@ -369,7 +445,7 @@
     if (gone(r)) return;
     if (r.status === 403) return location.replace('project.html');
     if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
-    clients = r.clients; wording = r.wording; own = r.own; stripe = r.stripe; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; }));
+    clients = r.clients; requests = r.requests || null; wording = r.wording; own = r.own; stripe = r.stripe; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; }));
     if (first) view = place();
     draw();
     if (first) { first = false; const t = view.tab, p = view.at === 'client' && view.p, on = p && clients.flatMap((c) => c.projects).find((x) => x.id === p), i = on && (on.items || []).find((x) => x.flag); if (i && t === 'work') { const n = document.getElementById('i-' + i.id); if (n) n.scrollIntoView({ block: 'center' }); } }
