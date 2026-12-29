@@ -149,3 +149,33 @@ function peopleList(list, o) {
   } }, el('label', {}, 'Their name', name), el('label', {}, 'Their email', email), el('label', { class: 'tick' }, role, 'They can sign and pay'), err, el('button', { class: 'act', text: 'Add them' }));
   return [ul, el('details', { class: 'more' }, el('summary', { text: 'Add someone' }), form)];
 }
+
+/* ---------- The shared list, used on both pages ---------- */
+
+/* What someone is in the middle of typing, kept while the page redraws */
+const drafts = new Map(), unfolded = new Set();
+addEventListener('beforeunload', (e) => { if ([...drafts.values()].some((v) => v.trim())) e.preventDefault(); });
+const short = (t) => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+/* Web addresses become links. Everything else stays plain text. */
+const linked = (text) => text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]’”])/).map((t, i) => (i % 2 ? el('a', { href: t, target: '_blank', rel: 'noopener noreferrer', text: t }) : t));
+const talk = (item, mine, since) => (item.comments.length ? el('ul', { class: 'talk', 'aria-label': 'Comments' }, item.comments.map((c) => el('li', { class: c.owner ? 'hers' : null },
+  el('p', { class: 'byline' }, el('b', { text: mine(c) ? 'You' : c.who }), ' ' + short(c.at), !mine(c) && since != null && c.at > since ? el('em', { text: 'New' }) : null), el('p', { class: 'keep' }, linked(c.body))))) : null);
+
+/* A box to type in, folded behind a button. What's typed survives a redraw, and only clears once it's sent. */
+function writer(key, o) {
+  const box = el('textarea', { rows: o.rows || 3, maxlength: 4000, value: drafts.has(key) ? drafts.get(key) : o.value || '', 'aria-label': o.label, placeholder: o.hint, oninput: () => { box.value === (o.value || '') ? drafts.delete(key) : drafts.set(key, box.value); } });
+  const err = el('p', { class: 'err', role: 'alert' }), go = el('button', { class: 'act slim', text: o.send });
+  const form = el('form', { class: 'write', hidden: !(o.always || drafts.has(key) || unfolded.has(key)), novalidate: true, onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = '';
+    if (!box.value.trim()) { err.textContent = 'Type something first.'; box.focus(); return; }
+    go.disabled = true;
+    const old = drafts.get(key); drafts.delete(key); unfolded.delete(key);
+    const r = await o.run(box.value);
+    go.disabled = false;
+    if (r && !r.ok) { drafts.set(key, old == null ? box.value : old); if (!gone(r)) err.textContent = r.wait ? 'That’s a lot in one hour. Give it a little while, or write to me at shannon@radcrafters.com.' : r.late ? 'That one just changed. Refresh the page to see it.' : OOPS; }
+  } }, o.about ? el('p', { class: 'fine', text: o.about }) : null, box, err, el('div', { class: 'acts' }, go, o.always ? null : el('button', { type: 'button', class: 'plain', text: 'Never mind', onclick: () => { drafts.delete(key); unfolded.delete(key); box.value = o.value || ''; err.textContent = ''; form.hidden = true; if (btn) { btn.hidden = false; btn.focus(); } } }), o.more));
+  const btn = o.open ? el('button', { type: 'button', class: 'plain', text: o.open, hidden: !form.hidden, onclick: () => { unfolded.add(key); form.hidden = false; btn.hidden = true; box.focus(); } }) : null;
+  return { btn, form };
+}
+/* After a redraw, puts the reader back on the thing they were working on */
+const backTo = (id) => { const n = document.getElementById('i-' + id); if (n) n.focus({ preventScroll: true }); };

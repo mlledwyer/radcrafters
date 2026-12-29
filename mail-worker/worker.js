@@ -3,8 +3,8 @@
 //    The person who wrote gets a copy, so they have a record of what they sent.
 //      POST /send
 // 2. The client pages: sign-in by emailed code, projects, and Shannon's own page for looking after them.
-//      POST /code /enter /link /leave /tick /people /sign /tell /pay /paid /receipt      GET /me
-//      POST /desk/client /desk/project /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
+//      POST /code /enter /link /leave /item /looked /people /sign /tell /pay /paid /receipt      GET /me
+//      POST /desk/client /desk/project /desk/item /desk/memo /desk/remove /desk/agreement /desk/withdraw /desk/wording /desk/payment      GET /desk     (Shannon only)
 //      POST /stripe    messages from Stripe, checked by signature
 // GET /health shows what's connected.
 // Secrets (set in Cloudflare, never in this file): RESEND_API_KEY, TURNSTILE_SECRET
@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 9 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 10 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -130,6 +130,7 @@ ${box(`padding:26px 32px;font:400 14px/22px ${MONO}`, foot)}
 
 const MIN = 60000, DAY = 86400000;
 const STAY = 30 * DAY, OWNER_STAY = 7 * DAY;  // how long a device stays signed in
+const SITE = "https://radcrafters.com/client/";
 const LINK = 7 * DAY;                         // how long an emailed sign-in link works, once
 const TRIES = 5;                              // guesses per code
 const STAGES = ["agreement", "work", "try", "handoff"];
@@ -152,13 +153,31 @@ const TABLES = [
   "CREATE INDEX IF NOT EXISTS payments_intent ON payments (intent)",
   // Sign-in links sent by email. Only a fingerprint is kept, so the database can't be used to sign in.
   "CREATE TABLE IF NOT EXISTS links (hash TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, project_id TEXT, used INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL)",
+  // The shared list. side: whose turn it is. kind: something to do, or a question. status: open, done, request, extra or closed.
+  // flag: something from the client that Shannon hasn't dealt with yet.
+  "CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, side TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'do', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', pos INTEGER NOT NULL DEFAULT 0, asked_by TEXT, answer TEXT, done_by TEXT, done_at INTEGER, done_text TEXT, flag TEXT, flag_who TEXT, flag_at INTEGER, created INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS items_project ON items (project_id)",
+  "CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, owner INTEGER NOT NULL DEFAULT 0, person_id TEXT, who TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS comments_item ON comments (item_id)",
+  // When each person last looked, and when they were last emailed about something new. who is a person's id, or 'owner'.
+  "CREATE TABLE IF NOT EXISTS looks (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, who TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, pinged INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, who))",
+  // Shannon's private notes. Only the desk ever reads this table.
+  "CREATE TABLE IF NOT EXISTS memos (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS links_person ON links (person_id)",
   "CREATE INDEX IF NOT EXISTS notes_person ON notes (person_id, about)",
   "CREATE INDEX IF NOT EXISTS agreements_project ON agreements (project_id)",
   "CREATE INDEX IF NOT EXISTS codes_email ON codes (email, created)",
   "CREATE INDEX IF NOT EXISTS codes_ip ON codes (ip, created)",
   "CREATE INDEX IF NOT EXISTS people_client ON people (client_id)",
-  "CREATE INDEX IF NOT EXISTS projects_client ON projects (client_id)"
+  "CREATE INDEX IF NOT EXISTS projects_client ON projects (client_id)",
+  // Moves the lists from before version 10 into items. It all happens in one step, and finds nothing to do the next time.
+  `INSERT OR IGNORE INTO items (id, project_id, side, kind, text, status, pos, done_by, done_at, created)
+    SELECT n.value ->> 'id', p.id, 'them', 'do', n.value ->> 'text', CASE WHEN t.need IS NULL THEN 'open' ELSE 'done' END, n.key, t.who, t.at, p.created
+    FROM projects p, json_each(p.data, '$.needs') n LEFT JOIN ticks t ON t.project_id = p.id AND t.need = n.value ->> 'id'`,
+  `INSERT OR IGNORE INTO items (id, project_id, side, kind, text, status, pos, done_by, done_at, done_text, created)
+    SELECT p.id || '-' || n.key, p.id, 'you', 'do', n.value ->> 'text', 'done', n.key, 'Shannon', p.created + n.key, COALESCE(n.value ->> 'when', ''), p.created
+    FROM projects p, json_each(p.data, '$.did') n`,
+  "UPDATE projects SET data = json_remove(data, '$.needs', '$.did') WHERE json_type(data, '$.needs') IS NOT NULL OR json_type(data, '$.did') IS NOT NULL"
 ];
 let ready = null;
 const tables = (env) => ready || (ready = env.DB.batch(TABLES.map((t) => env.DB.prepare(t))).catch((e) => { ready = null; throw e; }));
@@ -208,7 +227,8 @@ async function portal(url, request, env, ctx, reply) {
   const me = await whoIs(request, env);
   if (!me) return reply({ ok: false, out: true }, 401);
   if (get && path === "/me") return showClient(url, me, env, reply);
-  if (!get && path === "/tick") return tick(b, me, env, reply);
+  if (!get && path === "/item") return clientItem(b, me, env, ctx, reply);
+  if (!get && path === "/looked") return looked(b, me, env, reply);
   if (!get && path === "/people") return people(b, me, env, reply);
   if (!get && path === "/tell") return tell(b, me, request, env, reply);
   if (!get && path === "/sign") return sign(b, me, request, env, ctx, reply);
@@ -220,6 +240,8 @@ async function portal(url, request, env, ctx, reply) {
     if (get && path === "/desk") return showDesk(env, reply);
     if (!get && path === "/desk/client") return addClient(b, env, reply);
     if (!get && path === "/desk/project") return saveProject(b, env, reply);
+    if (!get && path === "/desk/item") return deskItem(b, env, ctx, reply);
+    if (!get && path === "/desk/memo") return saveMemo(b, env, reply);
     if (!get && path === "/desk/remove") return remove(b, env, reply);
     if (!get && path === "/desk/agreement") return offer(b, env, reply);
     if (!get && path === "/desk/withdraw") return withdraw(b, env, reply);
@@ -306,27 +328,171 @@ async function showClient(url, me, env, reply) {
   if (!id) return reply({ ok: true, owner: true });
   const client = await env.DB.prepare("SELECT id, name FROM clients WHERE id = ?").bind(id).first();
   if (!client) return reply({ ok: false }, 404);
-  const [who, projects, ticks, papers, money] = await Promise.all([
+  const [who, projects, items, comments, looks, papers, money] = await Promise.all([
     all(env.DB.prepare(PEOPLE + " WHERE client_id = ? ORDER BY created, rowid").bind(id)),
     all(env.DB.prepare("SELECT id, title, stage, data FROM projects WHERE client_id = ? ORDER BY created DESC, rowid DESC").bind(id)),
-    all(env.DB.prepare("SELECT t.project_id, t.need FROM ticks t JOIN projects p ON p.id = t.project_id WHERE p.client_id = ?").bind(id)),
+    all(env.DB.prepare(`${ITEMS} JOIN projects p ON p.id = i.project_id WHERE p.client_id = ? ORDER BY i.pos, i.created, i.rowid`).bind(id)),
+    all(env.DB.prepare("SELECT c.id, c.item_id, c.owner, c.who, c.body, c.at FROM comments c JOIN items i ON i.id = c.item_id JOIN projects p ON p.id = i.project_id WHERE p.client_id = ? ORDER BY c.at, c.rowid").bind(id)),
+    all(env.DB.prepare("SELECT project_id, at FROM looks WHERE who = ?").bind(me.owner ? "" : me.id)),
     all(env.DB.prepare("SELECT a.id, a.project_id, a.title, a.body, a.hash, a.status, a.from_name, a.from_at, a.consent, a.signed_name, a.signed_email, a.signed_at FROM agreements a JOIN projects p ON p.id = a.project_id WHERE p.client_id = ? AND a.status <> 'withdrawn' ORDER BY a.from_at DESC, a.rowid DESC").bind(id)),
     all(env.DB.prepare("SELECT m.id, m.project_id, m.label, m.cents, m.due, m.status, m.how, m.failed, m.paid_at FROM payments m JOIN projects p ON p.id = m.project_id WHERE p.client_id = ? ORDER BY m.created, m.rowid").bind(id))
   ]);
   return reply({
     ok: true, stripe: stripeMode(env), owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
     people: who.map((p) => { const { seen, ...rest } = plain(p); return rest; }),
-    projects: projects.map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map((t) => t.need), papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), looked: (looks.find((l) => l.project_id === p.id) || { at: 0 }).at, papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
   });
 }
 
-async function tick(b, me, env, reply) {
+/* ---------- The shared list ---------- */
+
+const ITEMS = "SELECT i.id, i.project_id, i.side, i.kind, i.text, i.status, i.pos, i.asked_by, i.answer, i.done_by, i.done_at, i.done_text, i.created FROM items i";
+const withComments = (items, comments, project) => items.filter((i) => i.project_id === project).map(({ project_id, ...i }) => ({ ...i, comments: comments.filter((c) => c.item_id === i.id).map(({ item_id, ...c }) => ({ ...c, owner: !!c.owner })) }));
+
+/* A project pasted in from Claude can bring its lists with it: needs (theirs), plan (hers, still to do) and did (hers, done).
+   Only into a project whose list is still empty, so pasting twice doesn't double it. */
+function importList(d, project, env) {
+  const now = Date.now(), rows = [], take = (k) => (d && Array.isArray(d[k]) ? d[k] : []).slice(0, 60).filter((x) => x && long(x.text, 2000));
+  take("needs").forEach((x) => rows.push({ side: "them", kind: x.ask ? "ask" : "do", text: long(x.text, 2000), status: "open" }));
+  take("plan").forEach((x) => rows.push({ side: "you", kind: "do", text: long(x.text, 2000), status: "open" }));
+  take("did").forEach((x) => rows.push({ side: "you", kind: "do", text: long(x.text, 2000), status: "done", by: "Shannon", at: now + rows.length, when: line(x.when, 60) }));
+  if (!rows.length) return [];
+  return [env.DB.prepare(`INSERT INTO items (id, project_id, side, kind, text, status, pos, done_by, done_at, done_text, created)
+    SELECT ?1 || '-' || j.key, p.id, j.value ->> 'side', j.value ->> 'kind', j.value ->> 'text', j.value ->> 'status', j.key, j.value ->> 'by', j.value ->> 'at', j.value ->> 'when', ?3
+    FROM projects p, json_each(?4) j WHERE p.id = ?2 AND NOT EXISTS (SELECT 1 FROM items WHERE project_id = ?2)`).bind(random(6), project, now, JSON.stringify(rows))];
+}
+
+const ITEM = "SELECT i.*, p.title AS project, p.stage, p.client_id, c.name AS client FROM items i JOIN projects p ON p.id = i.project_id JOIN clients c ON c.id = p.client_id WHERE i.id = ?";
+const say = (env, item, me, body, now) => env.DB.prepare("INSERT INTO comments (id, item_id, owner, person_id, who, body, at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(random(8), item, me.owner ? 1 : 0, me.owner ? null : me.id, me.name, body, now);
+const flag = (env, item, what, who, now) => env.DB.prepare("UPDATE items SET flag = ?, flag_who = ?, flag_at = ? WHERE id = ?").bind(what, who, now, item);
+
+/* What a client can do on their own list: check things off, answer, comment, and ask for something new */
+async function clientItem(b, me, env, ctx, reply) {
   if (me.owner) return reply({ ok: false }, 403);
-  const p = await env.DB.prepare("SELECT id, data FROM projects WHERE id = ? AND client_id = ?").bind(String(b.project || ""), me.client_id).first();
-  if (!p || !JSON.parse(p.data).needs.some((n) => n.id === b.need)) return reply({ ok: false }, 404);
-  if (b.on) await env.DB.prepare("INSERT OR REPLACE INTO ticks (project_id, need, who, at) VALUES (?, ?, ?, ?)").bind(p.id, b.need, me.name, Date.now()).run();
-  else await env.DB.prepare("DELETE FROM ticks WHERE project_id = ? AND need = ?").bind(p.id, b.need).run();
+  const now = Date.now(), text = long(b.text, 4000);
+  // Plenty for a real person, and it stops a stuck page or a prank from filling the list.
+  if (b.act === "say" || b.act === "ask" || b.act === "answer") {
+    if (!text) return reply({ ok: false }, 400);
+    const busy = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM comments WHERE person_id = ?1 AND at > ?2) + (SELECT COUNT(*) FROM items i JOIN projects p ON p.id = i.project_id WHERE p.client_id = ?3 AND i.asked_by IS NOT NULL AND i.created > ?2) AS n").bind(me.id, now - 60 * MIN, me.client_id).first();
+    if (busy.n >= 60) return reply({ ok: false, wait: true }, 429);
+  }
+  if (b.act === "ask") {
+    const p = await env.DB.prepare("SELECT p.id, p.title AS project, p.stage, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND p.client_id = ? AND p.stage <> 'agreement'").bind(String(b.project || ""), me.client_id).first();
+    if (!p) return reply({ ok: false }, 404);
+    const id = random(8);
+    await env.DB.prepare("INSERT INTO items (id, project_id, side, text, status, pos, asked_by, flag, flag_who, flag_at, created) VALUES (?1, ?2, 'you', ?3, 'request', ?4, ?5, 'asked', ?5, ?4, ?4)").bind(id, p.id, text, now, me.name).run();
+    ctx.waitUntil(tellShannon(env, p.id, p, me, "asked for something", "", text));
+    return reply({ ok: true, id });
+  }
+  const i = await env.DB.prepare(ITEM).bind(String(b.id || "")).first();
+  if (!i || i.client_id !== me.client_id || i.stage === "agreement") return reply({ ok: false }, 404);
+  const theirs = i.side === "them", done = (r) => (r.meta.changes ? reply({ ok: true }) : reply({ ok: false, late: true }, 409));
+  if (b.act === "tick" && theirs && i.kind === "do") {
+    // Checking something off is quiet. It shows on the desk, but doesn't send an email or cover up a comment she hasn't seen.
+    return done(await env.DB.prepare("UPDATE items SET status = 'done', done_by = ?1, done_at = ?2, flag_who = CASE WHEN flag IS NULL THEN ?1 ELSE flag_who END, flag_at = CASE WHEN flag IS NULL THEN ?2 ELSE flag_at END, flag = COALESCE(flag, 'ticked') WHERE id = ?3 AND status = 'open'").bind(me.name, now, i.id).run());
+  }
+  if (b.act === "untick" && theirs && i.kind === "do") {
+    return done(await env.DB.prepare("UPDATE items SET status = 'open', done_by = NULL, done_at = NULL, flag = CASE WHEN flag = 'ticked' THEN NULL ELSE flag END WHERE id = ? AND status = 'done'").bind(i.id).run());
+  }
+  if (b.act === "answer" && theirs && i.kind === "ask") {
+    if (i.answer === text && i.status === "done") return reply({ ok: true });
+    await env.DB.prepare("UPDATE items SET answer = ?1, status = 'done', done_by = ?2, done_at = ?3, flag = 'answered', flag_who = ?2, flag_at = ?3 WHERE id = ?4").bind(text, me.name, now, i.id).run();
+    ctx.waitUntil(tellShannon(env, i.project_id, i, me, "answered you", i.text, text));
+    return reply({ ok: true });
+  }
+  if (b.act === "say") {
+    await env.DB.batch([say(env, i.id, me, text, now), flag(env, i.id, i.status === "request" ? "asked" : "said", me.name, now)]);
+    ctx.waitUntil(tellShannon(env, i.project_id, i, me, "left a comment", i.text, text));
+    return reply({ ok: true });
+  }
+  if (b.act === "drop") return done(await env.DB.prepare("DELETE FROM items WHERE id = ? AND status = 'request' AND NOT EXISTS (SELECT 1 FROM comments WHERE item_id = items.id AND owner = 1)").bind(i.id).run());
+  return reply({ ok: false }, 400);
+}
+
+/* What Shannon can do. Anything she does with an item also clears its flag, because she's dealt with it. */
+async function deskItem(b, env, ctx, reply) {
+  const now = Date.now(), text = long(b.text, 4000), me = { owner: true, name: "Shannon" };
+  if (b.act === "add") {
+    if (!text) return reply({ ok: false }, 400);
+    const side = b.side === "you" ? "you" : "them", id = random(8);
+    const r = await env.DB.prepare("INSERT INTO items (id, project_id, side, kind, text, pos, created) SELECT ?1, id, ?3, ?4, ?5, ?6, ?6 FROM projects WHERE id = ?2 AND (SELECT COUNT(*) FROM items WHERE project_id = ?2) < 500").bind(id, String(b.project || ""), side, side === "them" && b.kind === "ask" ? "ask" : "do", text.slice(0, 2000), now).run();
+    return r.meta.changes ? reply({ ok: true, id }) : reply({ ok: false }, 404);
+  }
+  if (b.act === "order") {
+    const ids = (Array.isArray(b.ids) ? b.ids : []).slice(0, 500).map(String);
+    await env.DB.prepare("UPDATE items SET pos = (SELECT j.key FROM json_each(?1) j WHERE j.value = items.id) WHERE project_id = ?2 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids), String(b.project || "")).run();
+    return reply({ ok: true });
+  }
+  const i = await env.DB.prepare(ITEM).bind(String(b.id || "")).first();
+  if (!i) return reply({ ok: false, late: true }, 404);
+  const set = async (sql, ...v) => { await env.DB.prepare(`UPDATE items SET ${sql}${sql ? ", " : ""}flag = NULL, flag_who = NULL, flag_at = NULL WHERE id = ?`).bind(...v, i.id).run(); return reply({ ok: true }); };
+  const waiting = i.status === "request" || i.status === "extra";
+  if (b.act === "ok") return set("");
+  if (b.act === "check" && i.status === "open") return set("status = 'done', done_by = 'Shannon', done_at = ?, done_text = NULL", now);
+  if (b.act === "reopen" && (i.status === "done" || i.status === "closed")) return i.status === "closed" ? set("status = 'request'") : set("status = 'open', done_by = NULL, done_at = NULL, done_text = NULL");
+  if (b.act === "take" && waiting) return set("status = 'open', side = 'you', pos = ?", now);
+  if (b.act === "close" && waiting) return set("status = 'closed', done_at = ?", now);
+  if (b.act === "edit") {
+    if (!text) return reply({ ok: false }, 400);
+    await env.DB.prepare("UPDATE items SET text = ? WHERE id = ?").bind(text.slice(0, 2000), i.id).run();
+    return reply({ ok: true });
+  }
+  if (b.act === "remove") { await env.DB.prepare("DELETE FROM items WHERE id = ?").bind(i.id).run(); return reply({ ok: true }); }
+  if (b.act === "say" || (b.act === "extra" && i.status === "request")) {
+    if (!text) return reply({ ok: false }, 400);
+    await env.DB.batch([say(env, i.id, me, text, now), env.DB.prepare("UPDATE items SET status = ?, flag = NULL, flag_who = NULL, flag_at = NULL WHERE id = ?").bind(b.act === "extra" ? "extra" : i.status, i.id)]);
+    ctx.waitUntil(tellThem(env, i, text));
+    return reply({ ok: true });
+  }
+  return reply({ ok: false, late: true }, 409);
+}
+
+async function saveMemo(b, env, reply) {
+  const r = await env.DB.prepare("INSERT OR REPLACE INTO memos (project_id, body) SELECT id, ? FROM projects WHERE id = ?").bind(long(b.body, 20000), String(b.project || "")).run();
+  return r.meta.changes ? reply({ ok: true }) : reply({ ok: false }, 404);
+}
+
+async function looked(b, me, env, reply) {
+  if (me.owner) return reply({ ok: true });
+  await env.DB.prepare("INSERT INTO looks (project_id, who, at) SELECT id, ?1, ?2 FROM projects WHERE id = ?3 AND client_id = ?4 ON CONFLICT (project_id, who) DO UPDATE SET at = excluded.at").bind(me.id, Date.now(), String(b.project || ""), me.client_id).run();
   return reply({ ok: true });
+}
+
+/* One email when there's something new, then no more until they've looked. If it can't be sent, the next one gets to try. */
+async function nudge(env, project, who, build) {
+  const now = Date.now();
+  const r = await env.DB.prepare("INSERT INTO looks (project_id, who, pinged) VALUES (?1, ?2, ?3) ON CONFLICT (project_id, who) DO UPDATE SET pinged = ?3 WHERE pinged <= at").bind(project, who, now).run();
+  if (!r.meta.changes) return;
+  let sent = false;
+  try { sent = await post(env, await build()); } catch (e) { console.log("nudge", String(e)); }
+  if (!sent) await env.DB.prepare("UPDATE looks SET pinged = 0 WHERE project_id = ? AND who = ? AND pinged = ?").bind(project, who, now).run();
+}
+const QUOTE = (t) => `<p style="margin:0 0 24px;padding:2px 0 2px 16px;border-left:4px solid #39FF14;white-space:pre-wrap;overflow-wrap:anywhere">${esc(t)}</p>`;
+const BUTTON = (link, label) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0 28px"><tr><td bgcolor="#39FF14" style="background-color:#39FF14"><a href="${esc(link)}" style="display:inline-block;padding:18px 26px;font:700 20px/1.2 ${SANS};letter-spacing:-.4px;color:#0C1618;text-decoration:none">${esc(label)}</a></td></tr></table>`;
+
+const tellShannon = (env, project, i, me, did, about, words) => nudge(env, project, "owner", () => {
+  const title = `${me.name} ${did}.`, where = `${i.client}, ${i.project}`, link = `${SITE}desk.html#p=${project}`, more = "There may be more by the time you look. I won’t email again about this project until you’ve opened your desk.";
+  return {
+    from: env.MAIL_FROM || FROM, to: [env.MAIL_TO || TO], reply_to: me.email, subject: `${me.name} ${did}: ${line(about || words, 70)}`,
+    text: `${title}\n\n${where}${about ? `\n\n${about}` : ""}\n\n“${words}”\n\nAnswer it on your desk, so it stays with the project:\n${link}\n\n${more}`,
+    html: page(title, p(esc(where), 16) + (about ? p(`<b>${esc(about)}</b>`, 12) : "") + QUOTE(words) + BUTTON(link, "Open your desk") + p(esc(more), 16), [], "Answer it on your desk, so it stays with the project.")
+  };
+});
+
+/* Goes to whoever signs and pays, plus anyone who has written about this item, once they've signed in at least once */
+async function tellThem(env, i, words) {
+  if (i.stage === "agreement") return;
+  const people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ?1 AND seen IS NOT NULL AND (role = 'lead' OR id IN (SELECT person_id FROM comments WHERE item_id = ?2))").bind(i.client_id, i.id));
+  await Promise.all(people.map((x) => nudge(env, i.project_id, x.id, async () => {
+    const key = random(32), link = `${SITE}#k=${key}`;
+    await env.DB.prepare("INSERT INTO links (hash, person_id, project_id, expires) VALUES (?, ?, ?, ?)").bind(await sha(key), x.id, i.project_id, Date.now() + LINK).run();
+    const hi = `Hi ${x.name.split(" ")[0]},`, intro = `I left you a note about “${line(i.text, 200)}”.`, after = "The button signs you in by itself. It works once, within 7 days, and it’s only for you, so please don’t forward this email.";
+    return {
+      from: env.MAIL_FROM || FROM, to: [x.email], reply_to: env.MAIL_TO || TO, subject: `A note about ${i.project}`,
+      text: `${hi}\n\n${intro}\n\n“${words}”\n\nRead it and write back:\n${link}\n\n${after.replace("button", "link")}\n\nShannon, Radcrafters LLC, Long Beach, California`,
+      html: page("I left you a note.", p(esc(hi), 16) + p(esc(intro), 16) + QUOTE(words) + BUTTON(link, "Read it and write back") + p(esc(after), 16), [], "Shannon, Radcrafters LLC, Long Beach, California", words.slice(0, 120))
+    };
+  })));
 }
 
 /* Add, change or remove who can sign in. Leads can do this for their own business, Shannon for anyone's. */
@@ -354,11 +520,15 @@ async function people(b, me, env, reply) {
 }
 
 async function showDesk(env, reply) {
-  const [clients, who, projects, ticks, papers, notes, money, wording] = await Promise.all([
+  // Her front page shows everything that's new, so opening it counts as looking.
+  await env.DB.prepare("UPDATE looks SET at = ? WHERE who = 'owner'").bind(Date.now()).run();
+  const [clients, who, projects, items, comments, memos, papers, notes, money, wording] = await Promise.all([
     all(env.DB.prepare("SELECT id, name FROM clients ORDER BY created DESC, rowid DESC")),
     all(env.DB.prepare(PEOPLE + " ORDER BY created, rowid")),
     all(env.DB.prepare("SELECT id, client_id, title, stage, data FROM projects ORDER BY created DESC, rowid DESC")),
-    all(env.DB.prepare("SELECT project_id, need, who, at FROM ticks")),
+    all(env.DB.prepare("SELECT * FROM items ORDER BY pos, created, rowid")),
+    all(env.DB.prepare("SELECT id, item_id, owner, who, body, at FROM comments ORDER BY at, rowid")),
+    all(env.DB.prepare("SELECT project_id, body FROM memos")),
     all(env.DB.prepare("SELECT * FROM agreements WHERE status <> 'withdrawn' ORDER BY from_at DESC, rowid DESC")),
     all(env.DB.prepare("SELECT about, person_id, MAX(at) AS at FROM notes GROUP BY about, person_id")),
     all(env.DB.prepare("SELECT id, project_id, label, cents, due, status, how, failed, paid_at FROM payments ORDER BY created, rowid")),
@@ -367,7 +537,7 @@ async function showDesk(env, reply) {
   const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
   return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), ticks: ticks.filter((t) => t.project_id === p.id).map(plain), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
   })) });
 }
 
@@ -390,8 +560,6 @@ function clean(d) {
   const deal = d.deal && typeof d.deal === "object" ? d.deal : {};
   return {
     deal: Object.fromEntries(["what", "done", "cost", "fix", "own"].map((k) => [k, long(deal[k], 2000)])),
-    needs: list(d.needs, [["text", 500], ["id", 40]]).map((n) => ({ text: n.text, id: /^[0-9a-f]{12}$/.test(n.id) ? n.id : random(6) })),
-    did: list(d.did, [["text", 500], ["when", 60]]),
     own: list(d.own, [["what", 200], ["name", 200], ["login", 200], ["renews", 100]]),
     how: list(d.how, [["title", 200], ["steps", 6000]]),
     free: line(d.free, 100)
@@ -406,10 +574,10 @@ async function saveProject(b, env, reply) {
   if (b.id) {
     const id = String(b.id);
     const r = await env.DB.batch([
-      env.DB.prepare("UPDATE projects SET title = ?1, stage = CASE WHEN ?2 = ?5 THEN stage ELSE ?2 END, data = ?3 WHERE id = ?4").bind(title, stage, json, id, String(b.was || "")),
-      env.DB.prepare("DELETE FROM ticks WHERE project_id = ? AND need NOT IN (SELECT value FROM json_each(?))").bind(id, JSON.stringify(data.needs.map((n) => n.id)))
+      ...importList(b.data, id, env),
+      env.DB.prepare("UPDATE projects SET title = ?1, stage = CASE WHEN ?2 = ?5 THEN stage ELSE ?2 END, data = ?3 WHERE id = ?4").bind(title, stage, json, id, String(b.was || ""))
     ]);
-    return r[0].meta.changes ? reply({ ok: true, id, data }) : reply({ ok: false }, 404);
+    return r.pop().meta.changes ? reply({ ok: true, id, data }) : reply({ ok: false }, 404);
   }
   const id = random(8);
   const r = await env.DB.prepare("INSERT INTO projects (id, client_id, title, stage, data, created) SELECT ?1, id, ?3, ?4, ?5, ?6 FROM clients WHERE id = ?2").bind(id, String(b.client || ""), title, stage, json, Date.now()).run();
@@ -641,7 +809,7 @@ async function openHandoff(env, project) {
 
 /* Tells everyone who signs and pays for the client that the money arrived. No sign-in link in this one, because people forward these to their bookkeeper. */
 async function thanks(env, m, started, opened) {
-  const test = stripeMode(env) === "test", there = "https://radcrafters.com/client/";
+  const test = stripeMode(env) === "test", there = SITE;
   const people = await all(env.DB.prepare("SELECT name, email FROM people WHERE client_id = ? AND role = 'lead' AND seen IS NOT NULL").bind(m.client_id));
   const next = started ? "That’s everything I need to begin, so your project has moved to The work." : opened ? "That was the last payment. Your handoff is open, and everything in it is yours." : "";
   const rows = [["Amount", dollars(m.cents)], ["For", `${m.project} (${m.label})`], ["Paid", new Date().toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long" })], ["Paid to", "Radcrafters LLC"]];
@@ -731,6 +899,15 @@ async function tell(b, me, request, env, reply) {
     people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(a.client_id));
     about = a.id; project = a.project_id;
     words = { subject: `Your agreement is ready: ${a.title}`, title: "It’s ready when you are.", lines: [`The agreement for “${a.title}” is on your project page. It’s everything we talked about, in writing.`, "Take your time with it. If anything looks off, reply to this email and I’ll fix it before you sign."], button: "Read it and sign" };
+  } else if (b.project) {
+    if (!me.owner) return reply({ ok: false }, 403);
+    const x = await env.DB.prepare("SELECT id, title, client_id FROM projects WHERE id = ? AND stage <> 'agreement'").bind(String(b.project)).first();
+    const list = x && await all(env.DB.prepare("SELECT text FROM items WHERE project_id = ? AND side = 'them' AND status = 'open' ORDER BY pos, created, rowid").bind(x.id));
+    if (!x || !list.length) return reply({ ok: false, none: true }, 409);
+    people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(x.client_id));
+    about = "list:" + x.id; project = x.id;
+    const one = list.length === 1;
+    words = { subject: one ? `One thing I need for ${x.title}` : `${list.length} things I need for ${x.title}`, title: one ? "I need one thing from you." : `I need ${list.length} things from you.`, lines: [`${one ? "This is" : "These are"} on your project page, where you can check ${one ? "it" : "them"} off, answer me or ask a question.`, ...list.map((i) => "• " + line(i.text, 300))], button: "Go to your list" };
   } else {
     people = await all(env.DB.prepare("SELECT p.id, p.name, p.email, c.name AS client FROM people p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND (?2 = '' OR p.client_id = ?2)").bind(String(b.person || ""), me.owner ? "" : me.client_id));
     about = "invite";

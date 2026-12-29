@@ -50,7 +50,7 @@
     const put = (v, focus) => {
       const boxes = fields.map(([k, label, props]) => [k, input(label, v[k], props)]);
       const rec = { id: v.id, read: () => ({ id: v.id, ...Object.fromEntries(boxes.map(([k, b]) => [k, b.i.value])) }) };
-      const node = el('div', { class: 'row n' + fields.length }, boxes.map(([, b]) => b.box), v.ticked ? el('p', { class: 'ticked', text: v.ticked }) : null, el('button', { type: 'button', class: 'plain', text: 'Remove', onclick: () => { live.splice(live.indexOf(rec), 1); node.remove(); unsaved = true; } }));
+      const node = el('div', { class: 'row n' + fields.length }, boxes.map(([, b]) => b.box), el('button', { type: 'button', class: 'plain', text: 'Remove', onclick: () => { live.splice(live.indexOf(rec), 1); node.remove(); unsaved = true; } }));
       live.push(rec); holder.append(node);
       if (focus) boxes[0][1].i.focus();
     };
@@ -75,9 +75,6 @@
   function project(c, p) {
     const x = p.data, title = input('Project name', p.title, { maxlength: 120 });
     const deal = Object.fromEntries([['what', 'What I’ll do'], ['done', 'What “done” means'], ['cost', 'What it costs'], ['fix', 'If something breaks'], ['own', 'Who owns it']].map(([k, l]) => [k, input(l, x.deal[k], { rows: 2, maxlength: 2000 })]));
-    const when = (n) => { const t = p.ticks.find((k) => k.need === n.id); return t ? 'Ticked by ' + t.who + ', ' + new Date(t.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : ''; };
-    const needs = rows('What I need from you', x.needs.map((n) => ({ ...n, ticked: when(n) })), [['text', 'Something for them to do', { maxlength: 500 }]], 'Add something they need to do');
-    const did = rows('What I’ve done', x.did, [['text', 'What you did', { maxlength: 500 }], ['when', 'When', { maxlength: 60, placeholder: 'January 12' }]], 'Add something you’ve done');
     const own = rows('What you own', x.own, [['what', 'What', { maxlength: 200 }], ['name', 'In whose name', { maxlength: 200 }], ['login', 'Where the keys are kept', { maxlength: 200 }], ['renews', 'Renews', { maxlength: 100 }]], 'Add something they own');
     const how = rows('How to do things', x.how, [['title', 'What it’s for', { maxlength: 200 }], ['steps', 'The steps', { rows: 4, maxlength: 6000 }]], 'Add a how-to');
     const free = input('Fixes are free until', x.free, { maxlength: 100, placeholder: 'January 30' });
@@ -85,12 +82,12 @@
     const form = el('form', { class: 'fill edit', autocomplete: 'off', novalidate: true, oninput: () => { unsaved = true; }, onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
       if (!title.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
-      const body = { title: title.i.value, stage: p.stage, was: p.stage, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
+      const body = { title: title.i.value, stage: p.stage, was: p.stage, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: x.needs, did: x.did, own: own.read(), how: how.read(), free: free.i.value } };
       const r = await call('/desk/project', { id: p.id, ...body });
       if (r.ok) { unsaved = false; await get(); note('Saved. They’ll see it the next time they open the page.'); }
       else if (!gone(r)) err.textContent = OOPS + ' Your changes are still here.';
     } }, title.box,
-    el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), needs.box, did.box, own.box,
+    el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), own.box,
     el('p', { class: 'warn', text: 'Only say where the keys are kept, like the name of their vault. Never the keys themselves.' }), how.box, free.box, err,
     el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' })));
     return form;
@@ -113,7 +110,7 @@
     const spot = el('div', {}), start = el('button', { type: 'button', class: signed.length ? 'plain' : 'act', text: signed.length ? 'Write up another one' : 'Write it up', onclick: () => {
       const g = p.data.deal, need = [['what', 'What I’ll do'], ['done', 'What “done” means'], ['cost', 'What it costs'], ['fix', 'If something breaks'], ['own', 'Who owns it']].filter(([k]) => !g[k] && wording.includes('{' + k + '}')).map((x) => x[1]);
       if (unsaved) return note('Save the project first, so the agreement uses your latest words.');
-      if (need.length) { const f = box.closest('.proj').querySelector('.details'); f.open = true; f.scrollIntoView(); }
+      if (need.length) { const f = box.closest('.job').querySelector('.details'); f.open = true; f.scrollIntoView(); }
       if (need.length) return note('Fill these in under “The agreement, in short” and save first: ' + need.join(', ') + '.');
       const v = { client: c.name, project: p.title, ...g };
       const title = input('What to call it', 'Project agreement', { maxlength: 120 }), body = input('Read it all the way through, and change anything you like', wording.replace(/\{([a-z]+)\}/g, (m, k) => v[k] || m), { rows: 24, maxlength: 40000 });
@@ -164,7 +161,7 @@
 
   /* One project, folded up unless it's the one she's working on */
   let showing = null;
-  const unfolded = new Set();
+  const folds = new Set();
   function card(c, p) {
     const on = p.id === showing;
     const head = el('h3', {}, el('button', { type: 'button', 'aria-expanded': String(on), onclick: () => {
@@ -172,15 +169,102 @@
       unsaved = false; showing = on ? '' : p.id; draw();
       const y = document.getElementById('p-' + p.id); if (y) { y.querySelector('h3 button').focus({ preventScroll: true }); y.scrollIntoView({ block: 'nearest' }); }
     } }, el('b', { text: p.title }), el('span', { text: LABEL[p.stage] })));
-    if (!on) return el('div', { class: 'proj', id: 'p-' + p.id }, head);
+    if (!on) return el('div', { class: 'job', id: 'p-' + p.id }, head);
     const goes = [p.papers.some((a) => a.status === 'signed') ? 'its signed agreement' : '', p.payments.some((m) => m.status !== 'due') ? 'its payment history' : ''].filter(Boolean);
-    const details = el('details', { class: 'more details', open: unfolded.has(p.id) || !p.data.deal.what, ontoggle: (e) => { if (e.target === details) unfolded[details.open ? 'add' : 'delete'](p.id); } }, el('summary', { text: 'Edit what’s on their page' }), project(c, p));
-    return el('div', { class: 'proj', id: 'p-' + p.id }, head,
+    const details = el('details', { class: 'more details', open: folds.has(p.id) || !p.data.deal.what, ontoggle: (e) => { if (e.target === details) folds[details.open ? 'add' : 'delete'](p.id); } }, el('summary', { text: 'Edit the agreement, the handoff and the name' }), project(c, p));
+    return el('div', { class: 'job', id: 'p-' + p.id }, head,
       el('p', { class: 'drop' }, sure('Remove this project', goes.length ? 'Yes, remove it, along with ' + goes.join(' and ') : 'Yes, remove it for good', async () => {
         const r = await call('/desk/remove', { project: p.id });
         if (r.ok) { unsaved = false; showing = null; await get(); note('Removed ' + p.title + '.'); } else if (!gone(r)) note(OOPS);
       })),
-      steps(p), stripe ? money(c, p) : null, wording ? papers(c, p) : null, details);
+      steps(p), p.stage === 'agreement' ? null : tasks(c, p), stripe ? money(c, p) : null, wording ? papers(c, p) : null, p.stage === 'agreement' ? tasks(c, p) : null, memo(p), details);
+  }
+
+  /* ---------- The list, from her side ---------- */
+  const FLAGS = { said: 'commented', answered: 'answered', ticked: 'checked this off', asked: 'asked for this' };
+  const EXTRA = 'This one’s outside what we agreed, so I’ll send you a price before I start. No rush, and no pressure.';
+  const leave = () => !unsaved || confirm('You have changes to the project you haven’t saved. Leave them behind?');
+  async function item(body, id, done) {
+    if (!leave()) return { ok: false, stay: true };
+    const r = await call('/desk/item', body);
+    if (r.ok || r.late) { unsaved = false; await get(); backTo(id || r.id); note(r.late ? 'That one just changed. Here’s where it is now.' : done); return null; }
+    return r;
+  }
+  const tap = (label, body, id, done) => { const b = el('button', { type: 'button', class: 'plain', text: label, onclick: async () => { b.disabled = true; const r = await item(body, id, done); b.disabled = false; if (r && !r.stay && !gone(r)) note(OOPS); } }); return b; };
+
+  function tasks(c, p) {
+    const box = el('div', { class: 'papers' }, el('h4', { class: 'lead', text: 'The work' }));
+    if (!p.items) { box.append(el('p', { class: 'strip2', text: 'Add the newest worker.js in Cloudflare to use the shared list.' })); return box; }
+    const row = (i, group) => {
+      const done = i.status === 'done', asks = i.status === 'request', extra = i.status === 'extra', at = group ? group.indexOf(i) : -1;
+      const check = !asks && !extra && i.status !== 'closed' ? el('input', { type: 'checkbox', checked: done, onchange: async () => { check.disabled = true; const r = await item({ act: check.checked ? 'check' : 'reopen', id: i.id }, i.id, done ? 'Back on the list.' : i.side === 'you' ? 'Done. It’s under What you’ve done.' : 'Checked off.'); if (r) { check.disabled = false; check.checked = done; if (!r.stay && !gone(r)) note(OOPS); } } }) : null;
+      const move = (to) => { const ids = group.map((x) => x.id); ids.splice(at, 1); ids.splice(to, 0, i.id); return { act: 'order', project: p.id, ids }; };
+      const reply = writer('say:' + i.id, { open: i.comments.length || i.flag ? 'Write back' : 'Comment', label: 'Your comment', send: 'Send it', about: p.stage === 'agreement' ? 'They’ll see this once the work opens.' : 'They’ll see this on their page. It’s emailed to them too, unless one is already waiting for them.', run: (text) => item({ act: 'say', id: i.id, text }, i.id, 'Sent.') });
+      const more = asks ? writer('extra:' + i.id, { open: 'That’s extra', value: EXTRA, label: 'What to tell them', send: 'Send it', about: 'This tells them it’s extra. Change the words however you like.', run: (text) => item({ act: 'extra', id: i.id, text }, i.id, 'Sent. It’s marked as extra.') }) : null;
+      const edit = writer('edit:' + i.id, { open: 'Edit', value: i.text, rows: 2, label: 'The words', send: 'Save it', run: (text) => item({ act: 'edit', id: i.id, text }, i.id, 'Saved.'), more: [
+        at > 0 ? tap('Move up', move(at - 1), i.id, 'Moved up.') : null, at >= 0 && at < group.length - 1 ? tap('Move down', move(at + 1), i.id, 'Moved down.') : null,
+        sure('Remove', i.comments.length || i.answer ? 'Yes, remove it and what was written' : 'Yes, remove it', async () => { const r = await item({ act: 'remove', id: i.id }, null, 'Removed.'); if (r && !r.stay && !gone(r)) note(OOPS); })] });
+      const meta = done ? (i.done_text == null ? (i.answer ? 'Answered by ' : 'Checked off by ') + i.done_by + ', ' + short(i.done_at) : i.done_text) : i.asked_by ? 'Asked by ' + i.asked_by + ', ' + short(i.created) + (extra ? '. Extra: they’re waiting for a price' : i.status === 'closed' ? '. Answered' : '') : i.kind === 'ask' ? 'Waiting for an answer' : '';
+      return el('li', { class: 'item' + (i.flag ? ' new' : ''), id: 'i-' + i.id, tabindex: '-1' },
+        i.flag ? el('p', { class: 'flag' }, el('b', { text: i.flag_who + ' ' + FLAGS[i.flag] }), tap('Got it', { act: 'ok', id: i.id }, i.id, 'Cleared.')) : null,
+        check ? el('label', { class: 'need' }, check, el('span', { text: i.text })) : el('p', { class: 'what keep' }, linked(i.text)), i.answer ? el('p', { class: 'keep said' }, linked(i.answer)) : null, meta ? el('p', { class: 'byline', text: meta }) : null,
+        talk(i, (x) => x.owner), el('div', { class: 'acts' }, asks || extra ? tap('Add it to your list', { act: 'take', id: i.id }, i.id, 'Added to your list.') : null, more && more.btn, reply.btn, asks || extra ? tap('It’s answered', { act: 'close', id: i.id }, i.id, 'Marked as answered.') : null, i.status === 'closed' ? tap('Open it again', { act: 'reopen', id: i.id }, i.id, 'It’s open again.') : null, edit.btn), reply.form, more && more.form, edit.form);
+    };
+    const adder = (side, label) => {
+      const key = 'add:' + side + p.id, i = input(label, drafts.get(key), { maxlength: 2000, oninput: () => { i.i.value ? drafts.set(key, i.i.value) : drafts.delete(key); } }), ask = el('input', { type: 'checkbox' }), err = el('p', { class: 'err', role: 'alert' });
+      return el('form', { class: 'fill quick', autocomplete: 'off', novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        const text = i.i.value.trim();
+        if (!text) { err.textContent = 'Type something first.'; return; }
+        drafts.delete(key);
+        const r = await item({ act: 'add', project: p.id, side, kind: ask.checked ? 'ask' : 'do', text }, null, 'Added.');
+        if (r) { drafts.set(key, text); if (!r.stay && !gone(r)) err.textContent = OOPS; }
+        else { const n = document.querySelector('[data-add="' + side + '"] input'); if (n) n.focus({ preventScroll: true }); }
+      }, 'data-add': side }, i.box, el('button', { class: 'act slim', text: 'Add it' }), side === 'them' ? el('label', { class: 'tick' }, ask, 'It’s a question, so give them a box to answer in') : null, err);
+    };
+    const part = (title, items, empty, ...rest) => box.append(el('h5', { text: title }), items.length ? el('ul', { class: 'items' }, items) : empty ? el('p', { class: 'fine', text: empty }) : '', ...rest.filter(Boolean));
+    const all = p.items, asks = all.filter((i) => i.status === 'request' || i.status === 'extra' || (i.status === 'closed' && i.flag)), them = all.filter((i) => i.side === 'them'), need = them.filter((i) => i.status === 'open'), mine = all.filter((i) => i.side === 'you' && i.status === 'open');
+    const got = them.filter((i) => i.status === 'done'), did = all.filter((i) => i.side === 'you' && i.status === 'done').sort((a, b) => b.done_at - a.done_at), closed = all.filter((i) => i.status === 'closed' && !i.flag);
+    if (asks.length) part('What they’ve asked for', asks.map((i) => row(i)));
+    const mail = need.length && p.stage !== 'agreement' ? mailer(p.told ? 'Email them this list again' : 'Email them this list', { project: p.id }, get) : null;
+    /* Something they've just dealt with stays in view until she's seen it */
+    const fresh = got.filter((i) => i.flag);
+    part('What you need from them', [...fresh.map((i) => row(i)), ...need.map((i) => row(i, need))], 'Nothing right now.', adder('them', 'Something you need from them'), mail ? el('p', { class: 'acts' }, mail.b, p.told ? el('span', { class: 'fine', text: 'Emailed ' + short(p.told) }) : null) : null, mail ? mail.spot : null);
+    part('What you’re doing', mine.map((i) => row(i, mine)), 'Nothing on your list.', adder('you', 'Something you’re going to do'));
+    const fold = (key, title, items) => { if (!items.length) return; const f = el('details', { class: 'more', open: folds.has(key) || items.some((i) => i.flag), ontoggle: () => folds[f.open ? 'add' : 'delete'](key) }, el('summary', { text: title + ' (' + items.length + ')' }), el('ul', { class: 'items' }, items.map((i) => row(i)))); box.append(f); };
+    fold('did' + p.id, 'What you’ve done', did); fold('got' + p.id, 'What they’ve done', got.filter((i) => !i.flag)); fold('closed' + p.id, 'Questions you’ve answered', closed);
+    return box;
+  }
+
+  function memo(p) {
+    if (p.memo == null) return null;
+    const w = writer('memo:' + p.id, { always: true, rows: 4, value: p.memo, label: 'Private notes', about: 'Only you can see these. Please don’t keep passwords here.', send: 'Save your notes', run: async (body) => {
+      if (!leave()) return { ok: true };
+      const r = await call('/desk/memo', { project: p.id, body });
+      if (r.ok) { unsaved = false; await get(); note('Saved. Only you can see it.'); }
+      return r;
+    } });
+    const f = el('details', { class: 'more', open: !!p.memo || folds.has('memo' + p.id), ontoggle: () => folds[f.open ? 'add' : 'delete']('memo' + p.id) }, el('summary', { text: 'Private notes' }), w.form);
+    return f;
+  }
+
+  /* The front page: what's new, what she's waiting for, and what's on her own list */
+  function goTo(client, project, id) {
+    if (!leave()) return;
+    unsaved = false; open = client; showing = project; draw();
+    const n = document.getElementById(id ? 'i-' + id : 'p-' + project) || document.getElementById('client');
+    if (n) { n.scrollIntoView({ block: id ? 'center' : 'start' }); if (id) backTo(id); }
+  }
+  function today() {
+    const jobs = clients.flatMap((c) => c.projects.map((p) => ({ c, p, where: c.name + (c.projects.length > 1 ? ', ' + p.title : '') })));
+    const line = (j, id, what, words) => el('li', {}, el('button', { type: 'button', onclick: () => goTo(j.c.id, j.p.id, id) }, el('b', { text: what }), el('span', { class: 'cut', text: words }), el('span', { text: what === j.c.name ? j.p.title : j.where })));
+    const each = (j, test, make) => (j.p.items || []).filter(test).map(make);
+    const news = jobs.flatMap((j) => each(j, (i) => i.flag, (i) => ({ at: i.flag_at, n: line(j, i.id, i.flag_who + ' ' + FLAGS[i.flag].replace(' this', ' something'), i.flag === 'answered' ? i.answer : i.flag === 'said' && i.comments.length ? i.comments[i.comments.length - 1].body : i.text) }))).sort((a, b) => b.at - a.at).map((x) => x.n);
+    const wait = jobs.map((j) => { const n = each(j, (i) => i.side === 'them' && i.status === 'open', (i) => i).length, on = j.p.stage !== 'agreement', owed = j.p.payments.filter((m) => m.status === 'due' && j.p.papers.some((a) => a.status === 'signed') && (m.due === 'now' || j.p.stage === 'try' || j.p.stage === 'handoff')).reduce((t, m) => t + m.cents, 0);
+      const words = [j.p.papers.some((a) => a.status === 'sent') ? 'Sign the agreement' : '', owed ? 'Pay ' + dollars(owed) : '', on && n ? (n === 1 ? '1 thing on their list' : n + ' things on their list') : ''].filter(Boolean); return words.length ? line(j, null, j.c.name, words.join('. ')) : null; }).filter(Boolean);
+    const mine = jobs.filter((j) => j.p.stage !== 'agreement').flatMap((j) => each(j, (i) => i.side === 'you' && i.status === 'open', (i) => line(j, i.id, i.text, '')));
+    const sec = (title, items) => (items.length ? el('section', { class: 'part today' }, el('h2', { text: title }), el('ul', { class: 'clients' }, items)) : null);
+    return { quiet: !news.length, parts: [sec('New from your clients', news), sec('On your list', mine), sec('Waiting on them', wait)] };
   }
 
   /* A new project only needs a name to start */
@@ -208,7 +292,7 @@
   function draw() {
     const c = clients.find((x) => x.id === open);
     if (c && showing !== '' && !c.projects.some((p) => p.id === showing)) showing = c.projects.length ? c.projects[0].id : null;
-    const top = el('section', { class: 'hero' }, el('h1', { text: clients.length ? 'Who needs you today?' : 'Add your first client.' }), el('p', { text: 'Only you can see this page.' }));
+    const now = today(), top = el('section', { class: 'hero' }, el('h1', { text: !clients.length ? 'Add your first client.' : now.quiet ? 'Nobody needs you right now.' : 'Who needs you today?' }), el('p', { text: 'Only you can see this page.' }));
     const list = clients.length ? el('section', { class: 'part' }, el('h2', { text: 'Clients' }), el('ul', { class: 'clients' }, clients.map((x) => el('li', {}, el('button', { type: 'button', 'aria-expanded': String(x.id === open), onclick: () => {
       if (unsaved && !confirm('You have changes you haven’t saved. Leave them behind?')) return;
       unsaved = false; open = x.id === open ? null : x.id; showing = null; draw();
@@ -218,7 +302,7 @@
       el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
       c.projects.length ? el('h3', { text: c.projects.length > 1 ? 'Projects' : 'Project' }) : null, c.projects.map((p) => card(c, p)), another(c),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
-    app.replaceChildren(...[top, el('section', { class: 'part' }, adder(), paster()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
+    app.replaceChildren(...[top, ...now.parts, list, one, el('section', { class: 'part' }, adder(), paster()), clients.length && wording ? standard() : null].filter(Boolean));
   }
   async function get() {
     const r = await call('/desk');
@@ -226,6 +310,8 @@
     if (r.status === 403) return location.replace('project.html');
     if (!r.ok) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: get }))));
     clients = r.clients; wording = r.wording; own = r.own; stripe = r.stripe; clients.forEach((c) => c.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; })); draw();
+    const to = /^#p=([0-9a-f]+)$/.exec(location.hash);
+    if (to) { history.replaceState(null, '', location.pathname); const c = clients.find((x) => x.projects.some((p) => p.id === to[1])); if (c) { const i = c.projects.find((p) => p.id === to[1]).items; goTo(c.id, to[1], i && (i.find((x) => x.flag) || {}).id); } }
   }
   get();
 })();

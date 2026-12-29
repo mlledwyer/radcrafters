@@ -37,3 +37,13 @@
 - When a project is at "Your turn" and everything is paid, the handoff opens by itself.
 
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).
+
+## The shared list
+
+- Each project has one list (`items`): things the client does or answers, things Shannon does, and requests the client sends in. Each item has its own `comments`.
+- A client's answer, comment or request puts a flag on the item. It stays at the top of the desk until Shannon deals with it or clicks "Got it".
+- Email goes out for answers, comments and requests, never for checking things off. After one email about a project, that person gets no more until they've looked (`looks`).
+- Shannon's comments go to the people who can sign and pay, plus anyone who has written on that item, once they've signed in before.
+- Private notes (`memos`) are only ever read by `GET /desk`.
+- A pasted project can bring its lists along: `needs` (add `"ask": true` for a question), `plan` (Shannon's to-dos) and `did`.
+- Lists from before version 10 lived inside the project's data. The Worker moves them over by itself the first time it runs.

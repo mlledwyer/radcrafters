@@ -92,23 +92,47 @@
     return box;
   }
 
+  /* The list we both work from */
   function work(p, at) {
-    const head = at === 3 ? ['What I did.', 'A record of the work, in case anyone ever asks.'] : at === 2 ? ['It’s working. Your turn.', 'Give it a try, and tell me if anything feels off.'] : ['I’m on it.', 'What I’ve done so far, and anything I need from you.'];
-    const needs = p.data.needs.map((n) => {
-      const box = el('input', { type: 'checkbox', checked: p.ticks.includes(n.id), disabled: d.owner, onchange: async () => {
-        const on = box.checked; box.disabled = true;
-        const r = await call('/tick', { project: p.id, need: n.id, on });
-        box.disabled = false;
-        if (r.ok) p.ticks = on ? p.ticks.concat(n.id) : p.ticks.filter((x) => x !== n.id);
-        else { box.checked = !on; if (!gone(r)) note(OOPS); }
+    const head = at === 3 ? ['What I did.', 'A record of the work, in case anyone ever asks.'] : at === 2 ? ['It’s working. Your turn.', 'Give it a try, and tell me if anything feels off.'] : ['I’m on it.', 'What I’m doing, what I’ve done, and anything I need from you.'];
+    const can = !d.owner && !d.old, mine = (c) => !c.owner && d.me && c.who === d.me.name;
+    const act = async (body, id, done) => {
+      const r = await call('/item', body);
+      if (r.ok) { await get(); backTo(id || r.id); if (done) note(done); return null; }
+      if (r.late || r.status === 404) { await get(); note('That one just changed. Here’s where it is now.'); return null; }
+      return r;
+    };
+    const comment = (i, label) => (can ? writer('say:' + i.id, { open: label || (i.comments.length ? 'Write back' : 'Comment'), label: 'Your comment', send: 'Send it', run: (text) => act({ act: 'say', id: i.id, text }, i.id, 'Sent.') }) : { btn: null, form: null });
+    const row = (i, main, o = {}) => { const c = comment(i, o.label); return el('li', { class: 'item', id: 'i-' + i.id, tabindex: '-1' }, main, talk(i, mine, d.owner ? null : p.looked), c.btn || o.more ? el('div', { class: 'acts' }, c.btn, o.more) : null, c.form); };
+    const lines = (items) => el('ul', { class: 'items' }, items);
+
+    const need = (i) => {
+      const done = i.status === 'done', who = done ? el('p', { class: 'byline', text: (i.kind === 'ask' && i.answer ? 'Answered by ' : 'Checked off by ') + (mine({ who: i.done_by }) ? 'you' : i.done_by) + ', ' + short(i.done_at) }) : null;
+      if (i.kind === 'ask') {
+        const w = can && writer('answer:' + i.id, { always: !done, open: done && i.answer ? 'Change the answer' : null, value: i.answer, label: i.text, send: done ? 'Save it' : 'Send your answer', run: (text) => act({ act: 'answer', id: i.id, text }, i.id, 'Got it. Thank you.') });
+        return row(i, [el('p', { class: 'what', text: i.text }), i.answer ? el('p', { class: 'keep said' }, linked(i.answer)) : null, who, w ? w.form : null], { more: w ? w.btn : null });
+      }
+      const box = el('input', { type: 'checkbox', checked: done, disabled: !can, onchange: async () => {
+        box.disabled = true;
+        const r = await act({ act: box.checked ? 'tick' : 'untick', id: i.id }, i.id);
+        if (r) { box.disabled = false; box.checked = done; if (!gone(r)) note(OOPS); }
       } });
-      return el('label', { class: 'need' }, box, el('span', { text: n.text }));
-    });
-    const did = p.data.did;
+      return row(i, [el('label', { class: 'need' }, box, el('span', { text: i.text })), who]);
+    };
+    const asked = (i) => {
+      const back = i.comments.some((c) => c.owner), words = i.status === 'extra' ? 'This one’s extra. You’ll get a price before I start.' : i.status === 'closed' ? 'Answered' : back ? 'I wrote back' : 'I’ll get back to you';
+      return row(i, [el('p', { class: 'what keep' }, linked(i.text)), el('p', { class: 'byline', text: (mine({ who: i.asked_by }) ? 'You' : i.asked_by) + ', ' + short(i.created) + '. ' + words })],
+        { more: can && i.status === 'request' && !back ? sure('Take it back', 'Yes, take it back', async () => { const r = await act({ act: 'drop', id: i.id }, null, 'Taken back.'); if (r && !gone(r)) note(OOPS); }) : null });
+    };
+    const them = p.items.filter((i) => i.side === 'them'), doing = p.items.filter((i) => i.side === 'you' && i.status === 'open'), did = p.items.filter((i) => i.side === 'you' && i.status === 'done').sort((a, b) => b.done_at - a.done_at);
+    const asks = p.items.filter((i) => ['request', 'extra', 'closed'].includes(i.status)).sort((a, b) => b.created - a.created), by = (i) => (i.asked_by ? el('p', { class: 'byline', text: 'You asked for this' }) : null);
+    const ask = can && writer('ask:' + p.id, { always: true, rows: 4, label: 'What do you need?', about: 'A question, an idea, something that feels off. If it’s outside what we agreed, I’ll tell you the price before I start. Paste a link if you have files to share, and please don’t send passwords here.', send: 'Send it to me', run: (text) => act({ act: 'ask', project: p.id, text }, null, 'Got it. I’ll write back to you here.') });
     return [head,
-      needs.length || at < 3 ? sec('What I need from you', needs.length ? el('div', { class: 'needs' }, needs) : el('p', { text: 'Nothing right now. I’ll let you know.' })) : null,
-      sec('What I’ve done', did.length ? (did.some((x) => x.when) ? table('What I’ve done', ['What', 'When'], did.map((x) => [x.text, x.when])) : list(did.map((x) => x.text))) : el('p', { text: 'I’ll add things here as I finish them.' })),
-      at < 3 ? el('section', { class: 'newhere' }, el('div', {}, el('h2', { text: at === 2 ? 'Something’s off?' : 'Got a question?' }), el('p', { text: 'Tell me the way you’d tell a friend. It comes straight to me.' })), el('a', { href: writeTo(ME, p.title), text: 'Write to me' })) : null
+      them.length || at < 3 ? sec('What I need from you', them.length ? lines(them.map(need)) : el('p', { text: 'Nothing right now. I’ll let you know.' })) : null,
+      doing.length ? sec('What I’m working on', lines(doing.map((i) => row(i, [el('p', { class: 'what', text: i.text }), by(i)])))) : null,
+      asks.length ? sec('What you’ve asked me', lines(asks.map(asked))) : null,
+      sec('What I’ve done', did.length ? lines(did.map((i) => row(i, el('div', { class: 'did' }, el('p', { class: 'what', text: i.text }), el('p', { class: 'byline', text: i.done_text == null ? short(i.done_at) : i.done_text }), by(i))))) : el('p', { text: 'I’ll add things here as I finish them.' })),
+      ask ? el('section', { class: 'part', id: 'ask' }, el('h2', { text: at === 2 ? 'Something’s off?' : 'Need something else?' }), ask.form) : null
     ];
   }
 
@@ -130,7 +154,7 @@
     let tab = TABS.find((t) => t.id === location.hash.slice(1) && at >= t.from) || TABS.find((t) => t.id === tabFor(at));
     const nav = el('nav', { class: 'tabs', 'aria-label': 'Your project' }, TABS.map((t) => {
       const now = tabFor(at) === t.id, open = at >= t.from;
-      const words = [el('b', { text: t.name }), el('span', { text: !open ? t.locked : t.id === 'agreement' && p.papers.some((a) => a.status === 'sent') ? 'Ready to sign' : now ? (at === 3 ? 'All yours' : at === 2 ? 'Your turn' : 'Happening now') : 'Done' })];
+      const words = [el('b', { text: t.name }), el('span', { text: !open ? t.locked : t.id === 'agreement' && p.papers.some((a) => a.status === 'sent') ? 'Ready to sign' : t.id === 'work' && open && fresh(p) ? (fresh(p) === 1 ? '1 new note' : fresh(p) + ' new notes') : now ? (at === 3 ? 'All yours' : at === 2 ? 'Your turn' : 'Happening now') : 'Done' })];
       return open ? el('a', { href: '#' + t.id, 'aria-current': t === tab ? 'page' : null }, words) : el('div', {}, words);
     }));
     const [[title, intro], ...parts] = (tab.id === 'agreement' ? agreement : tab.id === 'work' ? work : handoff)(p, at);
@@ -140,14 +164,18 @@
       tab.id !== 'agreement' && !d.owner && d.me.role === 'lead' && p.papers.some((a) => a.status === 'sent') ? el('p', { class: 'strip' }, 'There’s an agreement waiting for you. ', el('a', { href: '#agreement', text: 'Read it and sign' })) : null,
       nav, el('section', { class: 'hero' }, el('p', { class: 'eyebrow', text: p.title }), el('h1', { text: title }), el('p', { text: intro })), ...parts].filter(Boolean));
     document.title = p.title + ': Radcrafters';
+    if (tab.id === 'work' && !d.owner && !d.old) call('/looked', { project: p.id });
   }
+  /* Until the newest worker.js is in Cloudflare, the older lists still show. They just can't be changed. */
+  const before = (p) => [...p.data.needs.map((n) => ({ id: n.id, side: 'them', kind: 'do', text: n.text, status: 'open', comments: [] })), ...p.data.did.map((n, i) => ({ id: 'd' + i, side: 'you', kind: 'do', text: n.text, status: 'done', done_at: i, done_text: n.when, comments: [] }))];
+  const fresh = (p) => (d.owner || d.old ? 0 : p.items.reduce((n, i) => n + i.comments.filter((c) => c.owner && c.at > p.looked).length, 0));
   const stuck = () => app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'That didn’t load.' }), el('p', { text: 'Your project is fine. Try again, and if it still won’t load, write to me.' }), el('p', {}, el('button', { type: 'button', class: 'act', text: 'Try again', onclick: () => location.reload() }))));
   async function get() {
     const r = await call('/me' + (asked ? '?client=' + encodeURIComponent(asked) : ''));
     if (gone(r)) return;
     if (r.ok && !r.client) return location.replace('desk.html');
     if (!r.ok) return stuck();
-    r.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; });
+    r.projects.forEach((p) => { p.papers = p.papers || []; p.payments = p.payments || []; if (!p.items) { r.old = true; p.items = before(p); } });
     d = r;
     if (wanted) { which = Math.max(0, d.projects.findIndex((p) => p.id === wanted)); wanted = null; }
     try { draw(); } catch (e) { console.error(e); stuck(); return; }

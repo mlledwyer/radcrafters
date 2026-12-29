@@ -141,8 +141,27 @@ body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:b
 @media(max-width:700px){.pays li{grid-template-columns:minmax(0,1fr) auto}.pays li>:last-child:not(:empty){grid-column:1/-1;justify-self:start;justify-content:flex-start}}
 .part>.more:first-child{border-top:0}
 
-.proj{max-width:1100px;margin:0 0 6px;border:3px solid var(--ink);border-radius:12px}
-.part .proj h3{margin:0}.proj h3 button{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 20px;width:100%;min-height:64px;padding:16px 22px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer}
-.proj h3 b{font:700 24px/1.2 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere;min-width:0}.proj h3 span{font:400 15px/1.4 var(--mono);letter-spacing:0}
-.proj>:not(h3){margin-left:22px;margin-right:22px}.proj .drop{margin-top:0;margin-bottom:24px}.proj .papers{margin-bottom:32px}.proj .details{max-width:none}.proj .edit{margin:8px 0 28px}
-.proj+.more{margin-top:28px}
+.job{max-width:1100px;margin:0 0 6px;border:3px solid var(--ink);border-radius:12px}
+.part .job h3{margin:0}.job h3 button{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 20px;width:100%;min-height:64px;padding:16px 22px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer}
+.job h3 b{font:700 24px/1.2 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere;min-width:0}.job h3 span{font:400 15px/1.4 var(--mono);letter-spacing:0}
+.job>:not(h3){margin-left:22px;margin-right:22px}.job .drop{margin-top:0;margin-bottom:24px}.job .papers{margin-bottom:32px}.job .details{max-width:none}.job .edit{margin:8px 0 28px}
+.job+.more{margin-top:28px}
+
+/* the shared list */
+.items,.talk{margin:0;padding:0;list-style:none}.items{max-width:900px;margin-bottom:20px}
+.item{padding:16px 0;border-top:2px solid var(--ink);outline-offset:4px}.item:focus{outline:none}.item:focus-visible{outline:3px solid var(--ink)}
+.item .need{padding:0;border:0}.item .what{margin:0;max-width:none;font-size:20px;overflow-wrap:anywhere}.did{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 28px}.did .what{font-weight:700}
+.papers h5+.fine{margin-bottom:16px!important}
+.part .byline,.part .fine{margin:4px 0 0;font:400 15px/1.5 var(--mono)}.did .byline{margin:3px 0 0}.need~.byline{margin-left:40px}
+.item .acts{margin-top:8px}.need~.acts,.need~.talk,.need~.write,.need~.said{margin-left:40px}
+.said{margin:8px 0 0!important;padding-left:14px;border-left:4px solid var(--btn)}
+.talk{margin-top:12px}.talk li{margin:0 0 10px;padding:10px 14px;border:2px solid var(--ink);border-radius:8px;max-width:720px}.talk .hers{background:var(--field)}.talk p{margin:0!important}
+.byline em{margin-left:10px;padding:1px 8px;background:var(--btn);color:var(--on);font-style:normal}
+.write{display:flex;flex-direction:column;gap:10px;max-width:720px;margin-top:12px}.write textarea{width:100%;min-width:0;padding:10px 14px;border:3px solid var(--ink);border-radius:8px;background:var(--field);color:var(--ink);font:400 18px/1.45 var(--sans);resize:vertical}
+.write .err{margin:0;font-weight:700}.write .err:empty{display:none}.write .fine{margin:0}.act.slim{min-height:48px;padding:0 20px;font-size:18px}
+.flag{display:flex;flex-wrap:wrap;gap:4px 20px;align-items:center;justify-content:space-between;max-width:none!important;margin:0 0 12px!important;padding:8px 14px;border-radius:8px;background:var(--btn);color:var(--on)}.part .flag .plain{color:var(--on)}
+.papers h4.lead{margin-top:22px;font-size:26px}.papers h5{margin:28px 0 12px;font-weight:700;font-size:20px;line-height:1.25;letter-spacing:-.02em}
+.quick{grid-template-columns:minmax(0,1fr) auto;align-items:end;max-width:900px;gap:12px 16px;margin:0 0 20px}.quick .act{min-height:52px}
+.today .clients{max-width:1100px}.today .clients b{flex:1 1 300px;overflow-wrap:anywhere}.today .clients span{flex:0 1 260px;font:400 15px/1.6 var(--mono)}.today .clients .cut{flex:2 1 320px;min-width:0;font:400 18px/1.4 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.today .cut:empty{display:none}
+.job>.more{max-width:none}.job .more .write{margin:0 0 24px}
+@media(max-width:700px){.did{grid-template-columns:minmax(0,1fr)}.quick{grid-template-columns:minmax(0,1fr)}.today .clients button{flex-direction:column}.today .clients button>*{flex:none;max-width:100%}.job>:not(h3){margin-left:16px;margin-right:16px}}
