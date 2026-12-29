@@ -4,7 +4,7 @@
   const asked = new URLSearchParams(location.search).get('client');
   let d = null, which = 0, checking = new URLSearchParams(location.search).get('paid'), wanted = new URLSearchParams(location.search).get('p');
 
-  const AT = { agreement: 0, work: 1, try: 2, handoff: 3 }, NOW = ['Agreement', 'The work', 'You try it', 'All yours'];
+  const AT = { agreement: 0, work: 1, try: 2, handoff: 3 }, NOW = ['Agreement', 'The work', 'Pre-Handoff Validation', 'Final Handoff'];
   const sec = (title, ...body) => el('section', { class: 'col' }, title ? el('h3', { text: title }) : null, ...body);
   const table = (label, heads, rows) => el('div', { class: 'wide' }, el('table', { 'aria-label': label }, el('thead', {}, el('tr', {}, heads.map((h) => el('th', { scope: 'col', text: h })))),
     el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c, i) => el(i ? 'td' : 'th', { scope: i ? null : 'row', text: c || '' })))))));
@@ -130,7 +130,7 @@
   }
   function turn(p, at) {
     const t = todo(p, at), quiet = !t.n;
-    const head = at === 2 ? ['It’s working. Your turn.', 'Give it a try, and tell me if anything feels off.'] : quiet ? ['Nothing needed from you.', at === 0 ? (waiting(p) ? 'There’s an agreement to sign, and it’s with ' + leads() + '.' : p.papers.length ? 'You’re all signed. I’ll write to you when there’s something new.' : 'I’m still writing up what we talked about. I’ll write to you when it’s ready.') : at === 3 ? 'It’s all yours. Everything you own is under The handoff.' : 'I’m on it. I’ll write to you if I need anything.'] : ['Your turn.', t.n === 1 ? 'There’s one thing here for you.' : 'There are ' + t.n + ' things here for you.'];
+    const head = at === 2 ? ['It’s working. Your turn.', 'Check that everything we agreed on is here and works the way you need. Tell me if anything’s missing or feels off.'] : quiet ? ['Nothing needed from you.', at === 0 ? (waiting(p) ? 'There’s an agreement to sign, and it’s with ' + leads() + '.' : p.papers.length ? 'You’re all signed. I’ll write to you when there’s something new.' : 'I’m still writing up what we talked about. I’ll write to you when it’s ready.') : at === 3 ? 'It’s all yours. Everything you own is under The handoff.' : 'I’m on it. I’ll write to you if I need anything.'] : ['Your turn.', t.n === 1 ? 'There’s one thing here for you.' : 'There are ' + t.n + ' things here for you.'];
     return [head,
       t.sign ? el('section', { class: 'col call' }, el('h3', { text: 'Your agreement is ready' }), el('p', { text: 'Take your time with it. If anything looks off, tell me before you sign.' }), el('button', { type: 'button', class: 'act', text: 'Read it and sign', onclick: () => go('agreement') })) : null,
       t.pay.length ? payments(p, at, true, t.pay) : null,
@@ -195,7 +195,7 @@
         el('nav', { class: 'side', 'aria-label': 'Your project' }, el('div', { class: 'stick' }, b('turn', 'Your turn', n), b('work', 'The work'), b('ask', 'Ask me'), b('agreement', p.payments.length ? 'Agreement and payments' : 'Agreement'), b('handoff', 'The handoff'), el('hr'), b('people', 'Who can sign in'))),
         el('div', { class: 'pane' }, el('header', { class: 'phead' },
           d.projects.length > 1 ? el('div', { class: 'pills', role: 'group', 'aria-label': 'Your projects' }, d.projects.map((x, i) => el('button', { type: 'button', text: x.title, 'aria-pressed': String(i === which), onclick: () => { which = i; at = null; seen = null; history.replaceState(null, '', location.pathname + location.search); draw(); } }))) : null,
-          el('ol', { class: 'track', 'aria-label': 'Where the project is' }, NOW.map((t, i) => el('li', { class: i < stage || stage === 3 ? 'past' : i === stage ? 'here' : null, 'aria-current': i === stage ? 'step' : null }, t))),
+          el('ol', { class: 'track', 'aria-label': 'Where the project is' }, NOW.map((t, i) => el('li', { class: i < stage || stage === 3 ? 'is-past' : i === stage ? 'is-here' : null, 'aria-current': i === stage ? 'step' : null }, t))),
           d.projects.length > 1 ? null : el('p', { class: 'fine now', text: p.title }), el('h1', { tabindex: '-1', text: title }), el('p', { text: intro })), ...parts.filter(Boolean)))
     ].filter(Boolean));
     document.title = p.title + ': Radcrafters';

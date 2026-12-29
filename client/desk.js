@@ -59,7 +59,7 @@
   }
 
   /* Where the project is. One click moves it, and they see the change right away. */
-  const STEPS = [['agreement', 'Agreement', 'They read it, sign it and pay'], ['work', 'The work', 'They see what you’ve done'], ['try', 'Your turn', 'It works, and they’re trying it'], ['handoff', 'The handoff', 'It’s all theirs']];
+  const STEPS = [['agreement', 'Agreement', 'They read it, sign it and pay'], ['work', 'The work', 'They see what you’ve done'], ['try', 'Pre-Handoff Validation', 'They check that everything’s right'], ['handoff', 'Final Handoff', 'It’s all theirs']];
   function steps(p) {
     return el('div', { class: 'stages', role: 'group', 'aria-label': 'Where ' + p.title + ' is now' }, el('p', { text: 'It moves to The work by itself once they’ve signed and paid what’s due. You can also move it yourself.' }),
       el('div', {}, STEPS.map(([v, name, about], i) => el('button', { type: 'button', 'aria-pressed': String(v === p.stage), onclick: async (e) => {
@@ -145,7 +145,7 @@
       else if (r.late) { unsaved = false; await get(); note('That one just changed. Here’s where it is now.'); }
       else note(OOPS);
     };
-    const WORDS = { paid: (m) => 'Paid ' + day(m.paid_at) + (m.how === 'other' ? ', marked by you' : ''), processing: () => 'On its way from their bank', refunded: () => 'Refunded', due: (m) => (m.failed ? 'Bank payment didn’t go through. ' : '') + (m.due === 'works' ? 'Asks for it at “3. Your turn”' : 'Asks for it once they’ve signed') };
+    const WORDS = { paid: (m) => 'Paid ' + day(m.paid_at) + (m.how === 'other' ? ', marked by you' : ''), processing: () => 'On its way from their bank', refunded: () => 'Refunded', due: (m) => (m.failed ? 'Bank payment didn’t go through. ' : '') + (m.due === 'works' ? 'Asks for it at “3. Pre-Handoff Validation”' : 'Asks for it once they’ve signed') };
     if (p.payments.length) box.append(el('ul', { class: 'pays' }, p.payments.map((m) => el('li', {}, el('div', {}, el('b', { text: m.label }), el('span', { text: WORDS[m.status](m) })), el('strong', { text: dollars(m.cents) }),
       el('div', { class: 'acts' }, m.status === 'due' ? [sure('Mark as paid', 'Yes, they paid another way', () => act({ act: 'mark', id: m.id }, 'Marked paid.')), sure('Remove', 'Yes, remove', () => act({ act: 'remove', id: m.id }, 'Removed.'))] : m.how === 'other' && m.status === 'paid' ? sure('Undo', 'Yes, it’s not paid', () => act({ act: 'unmark', id: m.id }, 'Back to unpaid.')) : m.how === 'stripe' && m.status !== 'processing' ? el('button', { type: 'button', class: 'plain', text: 'Receipt', onclick: () => openReceipt(m.id) }) : null)))));
     const first = !p.payments.length, amount = input(first ? 'Total price' : 'How much', '', { inputmode: 'decimal', maxlength: 12, placeholder: '2,500' }), label = first ? null : input('What it’s for', '', { maxlength: 80 });
@@ -283,7 +283,7 @@
     const cells = (p) => {
       const signed = p.papers.some((a) => a.status === 'signed'), sent = p.papers.some((a) => a.status === 'sent'), mine = (p.items || []).filter((i) => i.side === 'you' && i.status === 'open').length, theirs = (p.items || []).filter((i) => i.side === 'them' && i.status === 'open').length;
       return [['agreement', 'Agreement', signed ? ['done', 'Signed'] : sent ? ['now', 'Waiting on them'] : [p.stage === 'agreement' ? 'now' : '', 'Not sent']], ['payments', 'First payment', paidFor(p, 'now')],
-        ['work', 'The work', p.stage === 'agreement' ? ['', 'Not started'] : p.stage === 'handoff' ? ['done', 'Done'] : p.stage === 'try' ? ['now', 'They’re trying it'] : ['now', mine ? mine + ' for you' : theirs ? theirs + ' for them' : 'Under way']],
+        ['work', 'The work', p.stage === 'agreement' ? ['', 'Not started'] : p.stage === 'handoff' ? ['done', 'Done'] : p.stage === 'try' ? ['now', 'They’re checking it'] : ['now', mine ? mine + ' for you' : theirs ? theirs + ' for them' : 'Under way']],
         ['payments', 'Last payment', paidFor(p, 'works')], ['handoff', 'Handoff', p.stage === 'handoff' ? ['done', 'All theirs'] : ['', 'Not yet']]];
     };
     const HEAD = ['Project', 'Agreement', 'First payment', 'The work', 'Last payment', 'Handoff'];
@@ -348,7 +348,7 @@
     } }, el('p', { text: 'Every new agreement starts from this. The words in {curly brackets} fill themselves in from the project. Changing it doesn’t change anything you’ve already sent.' }), w.box, err, el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' }), own ? sure('Go back to the original', 'Yes, replace mine', async () => { const r = await call('/desk/wording', { reset: true }); if (r.ok) { unsaved = false; await get(); note('Back to the original.'); } else if (!gone(r)) note(OOPS); }) : null));
   }
 
-  const LABEL = { agreement: 'Agreement', work: 'The work', try: 'Their turn', handoff: 'Handed off' };
+  const LABEL = { agreement: 'Agreement', work: 'The work', try: 'Pre-Handoff Validation', handoff: 'Final Handoff' };
 
   /* ---------- Where she is: one menu item, and inside a project, one tab ---------- */
   const TABS = [['work', 'The work'], ['agreement', 'Agreement'], ['payments', 'Payments'], ['handoff', 'The handoff'], ['notes', 'Notes'], ['setup', 'People and settings']];
