@@ -192,7 +192,7 @@
     app.replaceChildren(...[
       d.owner ? el('p', { class: 'strip' }, 'This is what ' + d.client.name + ' sees. ', el('a', { href: 'desk.html#p=' + p.id, text: 'Back to your desk' })) : null,
       el('div', { class: 'dash' },
-        el('nav', { class: 'side', 'aria-label': 'Your project' }, b('turn', 'Your turn', n), b('work', 'The work'), b('ask', 'Ask me'), b('agreement', p.payments.length ? 'Agreement and payments' : 'Agreement'), b('handoff', 'The handoff'), el('hr'), b('people', 'Who can sign in')),
+        el('nav', { class: 'side', 'aria-label': 'Your project' }, el('div', { class: 'stick' }, b('turn', 'Your turn', n), b('work', 'The work'), b('ask', 'Ask me'), b('agreement', p.payments.length ? 'Agreement and payments' : 'Agreement'), b('handoff', 'The handoff'), el('hr'), b('people', 'Who can sign in'))),
         el('div', { class: 'pane' }, el('header', { class: 'phead' },
           d.projects.length > 1 ? el('div', { class: 'pills', role: 'group', 'aria-label': 'Your projects' }, d.projects.map((x, i) => el('button', { type: 'button', text: x.title, 'aria-pressed': String(i === which), onclick: () => { which = i; at = null; seen = null; history.replaceState(null, '', location.pathname + location.search); draw(); } }))) : null,
           el('p', { class: 'fine now' }, (d.projects.length > 1 ? '' : p.title + '. ') + 'Now: ' + NOW[stage]), el('h1', { tabindex: '-1', text: title }), el('p', { text: intro })), ...parts.filter(Boolean)))

@@ -312,9 +312,9 @@
     const news = (c) => c.projects.reduce((t, p) => t + (p.items || []).filter((i) => i.flag).length, 0), here = view.at === 'client' && clients.find((c) => c.id === view.c);
     const pop = clients.length ? el('div', { id: 'fly', hidden: true }, clients.map((c) => el('button', { type: 'button', 'aria-current': here === c ? 'true' : null, onclick: () => go({ at: 'client', c: c.id }) }, el('span', { text: c.name }), news(c) ? el('em', { text: String(news(c)) }) : null))) : null;
     const over = (on) => (e) => { if (e.pointerType !== 'mouse') return; clearTimeout(away); if (on) fly(true); else away = setTimeout(() => fly(false), 250); };
-    return el('nav', { class: 'side', 'aria-label': 'Your desk' }, b('activity', 'Client activity', now.news.length), b('mine', 'Your list', now.mine.length),
+    return el('nav', { class: 'side', 'aria-label': 'Your desk' }, el('div', { class: 'stick' }, b('activity', 'Client activity', now.news.length), b('mine', 'Your list', now.mine.length),
       el('div', { class: 'has', onpointerenter: over(true), onpointerleave: over(false) }, b('clients', 'Clients'), pop), here ? el('button', { type: 'button', class: 'sub', 'aria-current': 'page', onclick: () => go({ at: 'client', c: here.id }), text: here.name }) : null,
-      el('hr'), b('add', 'Add a client'), wording ? b('wording', 'Standard agreement') : null);
+      el('hr'), b('add', 'Add a client'), wording ? b('wording', 'Standard agreement') : null));
   }
 
   /* One client: which project, where it is, then a tab at a time */
