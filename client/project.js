@@ -108,7 +108,7 @@
     }
     const box = el('input', { type: 'checkbox', checked: done, disabled: !can(), onchange: async () => {
       box.disabled = true;
-      const r = await act({ act: box.checked ? 'tick' : 'untick', id: i.id }, i.id, done ? 'Back on your list.' : 'Checked off. You’ll find it in Project tasks, under Done.');
+      const r = await act({ act: box.checked ? 'tick' : 'untick', id: i.id }, i.id, done ? 'Back on your list.' : 'Checked off. You’ll find it in Project tasks, under Complete.');
       if (r) { box.disabled = false; box.checked = done; if (!gone(r)) note(OOPS); }
     } });
     return row(p, i, [el('label', { class: 'need' }, box, el('span', { text: i.text })), who]);
@@ -125,20 +125,18 @@
   /* Everything that needs them, and nothing else */
   function todo(p, at) {
     const signed = p.papers.some((a) => a.status === 'signed');
-    const sign = lead() ? waiting(p) : null, pay = signed && lead() ? p.payments.filter((m) => m.status === 'due' && (m.due === 'now' || at > 1)) : [];
+    const sign = lead() ? waiting(p) : null, pay = signed && lead() ? p.payments.filter((m) => m.status === 'due' && (m.due === 'now' || at > 2 || (at === 2 && p.valid !== null))) : [];
     const todo = at ? p.items.filter((i) => i.side === 'them' && i.status === 'open') : [], notes = at ? p.items.filter((i) => unread(p, i) && !todo.includes(i)) : [];
-    const check = at === 2 && p.valid === null && lead();
-    return { sign, pay, todo, notes, check, n: (sign ? 1 : 0) + (check ? 1 : 0) + pay.length + todo.length + notes.length };
+    return { sign, pay, todo, notes, n: (sign ? 1 : 0) + pay.length + todo.length + notes.length };
   }
   function turn(p, at) {
     const t = todo(p, at), quiet = !t.n;
-    const head = at === 2 && p.valid ? ['Thank you for checking.', t.pay.length ? 'The last step is the final payment. Once it clears, your handoff opens.' : p.payments.some((m) => m.status === 'processing') ? 'Your bank payment is on its way. Once it clears, your handoff opens.' : 'I’ll open your handoff shortly.'] : at === 2 ? ['It’s ready for you to check.', 'Check that everything we agreed on is here and works the way you need. Tell me if anything’s missing or feels off.'] : quiet ? ['Nothing needed from you.', at === 0 ? (waiting(p) ? 'There’s an agreement to sign, and it’s with ' + leads() + '.' : p.papers.length ? 'You’re all signed. I’ll write to you when there’s something new.' : 'I’m still writing up what we talked about. I’ll write to you when it’s ready.') : at === 3 ? 'It’s all yours. Everything you own is under The handoff.' : 'I’m on it. I’ll write to you if I need anything.'] : ['Needed from you.', t.n === 1 ? 'There’s one thing here for you.' : 'There are ' + t.n + ' things here for you.'];
+    const head = at === 2 && p.valid ? ['Thank you for checking.', t.pay.length ? 'The last step is the final payment. Once it clears, your handoff opens.' : p.payments.some((m) => m.status === 'processing') ? 'Your bank payment is on its way. Once it clears, your handoff opens.' : 'I’ll open your handoff shortly.'] : quiet ? ['Nothing needed from you.', at === 0 ? (waiting(p) ? 'There’s an agreement to sign, and it’s with ' + leads() + '.' : p.papers.length ? 'You’re all signed. I’ll write to you when there’s something new.' : 'I’m still writing up what we talked about. I’ll write to you when it’s ready.') : at === 3 ? 'It’s all yours. Everything you own is under The handoff.' : at === 2 ? 'There’s one last thing to do, under Pre-handoff validation.' : 'I’m on it. I’ll write to you if I need anything.'] : ['Needed from you.', t.n === 1 ? 'There’s one thing here for you.' : 'There are ' + t.n + ' things here for you.'];
     return [head,
       t.sign ? el('section', { class: 'col call' }, el('h3', { text: 'Your agreement is ready' }), el('p', { text: 'Take your time with it. If anything looks off, tell me before you sign.' }), el('button', { type: 'button', class: 'act', text: 'Read it and sign', onclick: () => go('agreement') })) : null,
-      at === 2 && !p.valid ? verdict(p, t.check) : null,
       t.pay.length ? payments(p, at, true, t.pay) : null,
       t.notes.length ? sec('New from me', lines(t.notes.map((i) => show(p, i)))) : null,
-      t.todo.length ? sec(t.sign || t.pay.length || t.notes.length || at === 2 ? 'What I need from you' : null, lines(t.todo.map((i) => need(p, i)))) : null
+      t.todo.length ? sec(t.sign || t.pay.length || t.notes.length ? 'What I need from you' : null, lines(t.todo.map((i) => need(p, i)))) : null
     ];
   }
 
@@ -157,12 +155,14 @@
       el('p', {}, 'By confirming, you’re saying: ', el('b', { text: '“I’ve checked the work. Everything we agreed on is here, and it works the way we need.”' })), el('div', { class: 'acts' }, yes, off));
   }
 
+  const validation = (p) => [['It’s ready for you to check.', 'Check that everything we agreed on is here and works the way you need. Tell me if anything’s missing or feels off.'], verdict(p, p.valid === null && lead())];
+
   function work(p, at) {
-    const head = at === 3 ? ['What I did.', 'A record of the work, in case anyone ever asks.'] : at === 2 ? ['It’s working.', 'What I’ve done, and anything still on my list.'] : ['I’m on it.', 'What I’m doing now, and what’s finished.'];
+    const head = ['Project tasks', at === 3 ? 'A record of the work, in case anyone ever asks.' : 'What I’m doing now, and what’s finished.'];
     const now = p.items.filter((i) => i.side === 'you' && i.status === 'open'), past = p.items.filter((i) => i.side === 'you' && i.status === 'done').sort((a, b) => b.done_at - a.done_at), yours = p.items.filter((i) => i.side === 'them' && i.status === 'done').sort((a, b) => b.done_at - a.done_at);
     const which = seen == null ? (now.length || !(past.length + yours.length) ? 'now' : 'done') : seen;
-    const pills = el('div', { class: 'pills', role: 'group', 'aria-label': 'Which items to show' }, [['now', 'Now'], ['done', 'Done (' + (past.length + yours.length) + ')']].map(([k, t]) => el('button', { type: 'button', 'aria-pressed': String(which === k), text: t, onclick: () => { seen = k; draw(); } })));
-    return [head, el('div', { class: 'list' }, pills, which === 'now' ? (now.length ? lines(now.map((i) => doing(p, i))) : el('p', { text: at === 3 ? 'It’s finished.' : 'Nothing listed right now. I’ll add things here as I go.' }))
+    const pills = el('div', { class: 'pills', role: 'group', 'aria-label': 'Which items to show' }, [['now', 'In process'], ['done', 'Complete (' + (past.length + yours.length) + ')']].map(([k, t]) => el('button', { type: 'button', 'aria-pressed': String(which === k), text: t, onclick: () => { seen = k; draw(); } })));
+    return [head, el('div', { class: 'list' }, pills, which === 'now' ? (now.length ? lines(now.map((i) => doing(p, i))) : el('p', { text: at === 3 ? 'It’s all complete.' : 'Nothing in process right now. I’ll add things here as I go.' }))
       : past.length || yours.length ? el('div', { class: yours.length && past.length ? 'cols' : null }, past.length ? sec('What I’ve done', lines(past.map((i) => did(p, i)))) : null, yours.length ? sec('What you’ve done', lines(yours.map((i) => need(p, i)))) : null) : el('p', { text: 'I’ll add things here as I finish them.' }))];
   }
 
@@ -188,8 +188,10 @@
 
   /* ---------- The menu, and the one panel that's open ---------- */
   let at = null, seen = null;
-  const PAGES = { turn: [0, turn], work: [1, work], ask: [1, ask], agreement: [0, agreement], handoff: [3, handoff], people: [0, people] };
+  const PAGES = { turn: [0, turn], work: [1, work], ask: [1, ask], validate: [2, validation], agreement: [0, agreement], handoff: [3, handoff], people: [0, people] };
   const place = () => (PAGES[location.hash.slice(1)] ? location.hash.slice(1) : null);
+  /* Validation is only there while Shannon is asking for it */
+  const opened = (k, p) => AT[p.stage] >= PAGES[k][0] && (k !== 'validate' || (p.stage === 'try' && !p.valid));
   function go(to) {
     at = to; if (location.hash !== '#' + to) history.pushState(null, '', '#' + to);
     draw(); scrollTo(0, 0);
@@ -202,14 +204,14 @@
     const p = d.projects[which];
     if (!p) return app.replaceChildren(el('section', { class: 'hero' }, el('h1', { text: 'Nothing here yet.' }), el('p', { text: 'I’m still setting up your project. I’ll write to you when it’s ready.' })));
     const stage = AT[p.stage], n = todo(p, stage).n;
-    /* Once it's handed over, that's the first thing they see, unless something still needs them */
-    if (!at || stage < PAGES[at][0]) at = stage === 3 && !n ? 'handoff' : 'turn';
-    const b = (k, text, count) => (stage < PAGES[k][0] ? null : el('button', { type: 'button', 'aria-current': at === k ? 'page' : null, onclick: () => go(k) }, el('span', { text }), count ? el('em', { text: String(count), 'aria-label': count + ' for you' }) : null));
+    /* They land on whatever needs them. If nothing does, they see how it's going, or the handoff once it's open. */
+    if (!at || !opened(at, p)) at = opened('validate', p) ? 'validate' : n || !stage || p.valid && stage === 2 ? 'turn' : stage === 3 ? 'handoff' : 'work';
+    const b = (k, text, count) => (!opened(k, p) ? null : el('button', { type: 'button', 'aria-current': at === k ? 'page' : null, onclick: () => go(k) }, el('span', { text }), count ? el('em', { text: String(count), 'aria-label': count + ' for you' }) : null));
     const [[title, intro], ...parts] = PAGES[at][1](p, stage);
     app.replaceChildren(...[
       d.owner ? el('p', { class: 'strip' }, 'This is what ' + d.client.name + ' sees. ', el('a', { href: 'desk.html#p=' + p.id, text: 'Back to your desk' })) : null,
       el('div', { class: 'dash' },
-        el('div', { class: 'left' }, hello(d.owner ? (d.people.find((x) => x.role === 'lead') || d.client).name : d.me.name), el('nav', { class: 'side', 'aria-label': 'Your project' }, el('div', { class: 'stick' }, b('turn', 'Needed from you', n), b('work', 'Project tasks'), b('ask', 'Questions and requests'), b('agreement', p.payments.length ? 'Agreement and payments' : 'Agreement'), b('handoff', 'The handoff'), el('hr'), b('people', 'Users')))),
+        el('div', { class: 'left' }, hello(d.owner ? (d.people.find((x) => x.role === 'lead') || d.client).name : d.me.name), el('nav', { class: 'side', 'aria-label': 'Your project' }, el('div', { class: 'stick' }, b('handoff', 'The handoff'), b('work', 'Project tasks'), b('turn', 'Needed from you', n), b('validate', 'Pre-handoff validation', p.valid === null && lead() ? 1 : 0), opened('ask', p) ? [el('hr'), b('ask', 'Questions and requests')] : null, el('hr'), b('people', 'Users'), b('agreement', p.payments.length ? 'Agreement and payments' : 'Agreement')))),
         el('div', { class: 'pane' }, el('header', { class: 'phead' },
           d.projects.length > 1 ? el('div', { class: 'pills', role: 'group', 'aria-label': 'Your projects' }, d.projects.map((x, i) => el('button', { type: 'button', text: x.title, 'aria-pressed': String(i === which), onclick: () => { which = i; at = null; seen = null; history.replaceState(null, '', location.pathname + location.search); draw(); } }))) : null,
           el('ol', { class: 'track', 'aria-label': 'Where the project is' }, NOW.map((t, i) => el('li', { class: i < stage || stage === 3 ? 'is-past' : i === stage ? 'is-here' : null, 'aria-current': i === stage ? 'step' : null }, t))),

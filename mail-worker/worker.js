@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 12 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 13 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -615,7 +615,7 @@ async function showDesk(env, reply) {
   const told = (about, person) => Math.max(0, ...notes.filter((n) => n.about === about && (!person || n.person_id === person)).map((n) => n.at)) || null;
   return reply({ ok: true, stripe: stripeMode(env), wording: wording ? wording.body : WORDING, own: !!wording, requests: requests.map((q) => ({ ...q, answers: JSON.parse(q.answers) })), clients: clients.map((c) => ({
     ...c, people: who.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), told: told("invite", p.id) })),
-    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.filter((p) => p.client_id === c.id).map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), memo: (memos.find((m) => m.project_id === p.id) || { body: "" }).body, told: told("list:" + p.id), asked: told("validate:" + p.id), papers: papers.filter((a) => a.project_id === p.id).map((a) => ({ ...a, told: told(a.id) })), payments: money.filter((m) => m.project_id === p.id) }))
   })) });
 }
 
@@ -990,6 +990,13 @@ async function tell(b, me, request, env, reply) {
     people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(a.client_id));
     about = a.id; project = a.project_id;
     words = { subject: `Your agreement is ready: ${a.title}`, title: "It’s ready when you are.", lines: [`The agreement for “${a.title}” is on your project page. It’s everything we talked about, in writing.`, "Take your time with it. If anything looks off, reply to this email and I’ll fix it before you sign."], button: "Read it and sign" };
+  } else if (b.validate) {
+    if (!me.owner) return reply({ ok: false }, 403);
+    const x = await env.DB.prepare("SELECT id, title, client_id FROM projects WHERE id = ?1 AND stage = 'try' AND NOT EXISTS (SELECT 1 FROM validations WHERE project_id = ?1 AND void = 0)").bind(String(b.validate)).first();
+    if (!x) return reply({ ok: false, none: true }, 409);
+    people = await all(env.DB.prepare("SELECT id, name, email FROM people WHERE client_id = ? AND role = 'lead' ORDER BY created, rowid").bind(x.client_id));
+    about = "validate:" + x.id; project = x.id;
+    words = { subject: `It’s ready for you to check: ${x.title}`, title: "It’s ready for you to check.", lines: [`The work on “${x.title}” is finished. Please look it over and make sure everything we agreed on is there and works the way you need.`, "If it all looks right, there’s a button to tell me so. If something’s missing or feels off, tell me and I’ll fix it before we hand it over."], button: "Check it over" };
   } else if (b.project) {
     if (!me.owner) return reply({ ok: false }, 403);
     const x = await env.DB.prepare("SELECT id, title, client_id FROM projects WHERE id = ? AND stage <> 'agreement'").bind(String(b.project)).first();

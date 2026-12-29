@@ -161,7 +161,7 @@
       else if (r.late) { unsaved = false; await get(); note('That one just changed. Here’s where it is now.'); }
       else note(OOPS);
     };
-    const WORDS = { paid: (m) => 'Paid ' + day(m.paid_at) + (m.how === 'other' ? ', marked by you' : ''), processing: () => 'On its way from their bank', refunded: () => 'Refunded', due: (m) => (m.failed ? 'Bank payment didn’t go through. ' : '') + (m.due === 'works' ? 'Asks for it at “3. Pre-Handoff Validation”' : 'Asks for it once they’ve signed') };
+    const WORDS = { paid: (m) => 'Paid ' + day(m.paid_at) + (m.how === 'other' ? ', marked by you' : ''), processing: () => 'On its way from their bank', refunded: () => 'Refunded', due: (m) => (m.failed ? 'Bank payment didn’t go through. ' : '') + (m.due === 'works' ? 'Asks for it once they’ve validated it' : 'Asks for it once they’ve signed') };
     if (p.payments.length) box.append(el('ul', { class: 'pays' }, p.payments.map((m) => el('li', {}, el('div', {}, el('b', { text: m.label }), el('span', { text: WORDS[m.status](m) })), el('strong', { text: dollars(m.cents) }),
       el('div', { class: 'acts' }, m.status === 'due' ? [sure('Mark as paid', 'Yes, they paid another way', () => act({ act: 'mark', id: m.id }, 'Marked paid.')), sure('Remove', 'Yes, remove', () => act({ act: 'remove', id: m.id }, 'Removed.'))] : m.how === 'other' && m.status === 'paid' ? sure('Undo', 'Yes, it’s not paid', () => act({ act: 'unmark', id: m.id }, 'Back to unpaid.')) : m.how === 'stripe' && m.status !== 'processing' ? el('button', { type: 'button', class: 'plain', text: 'Receipt', onclick: () => openReceipt(m.id) }) : null)))));
     const first = !p.payments.length, amount = input(first ? 'Total price' : 'How much', '', { inputmode: 'decimal', maxlength: 12, placeholder: '2,500' }), label = first ? null : input('What it’s for', '', { maxlength: 80 });
@@ -198,7 +198,7 @@
     if (!p.items) { box.append(el('p', { class: 'strip2', text: 'Add the newest worker.js in Cloudflare to use the shared list.' })); return box; }
     const row = (i, group) => {
       const done = i.status === 'done', asks = i.status === 'request', extra = i.status === 'extra', at = group ? group.indexOf(i) : -1;
-      const check = !asks && !extra && i.status !== 'closed' ? el('input', { type: 'checkbox', checked: done, onchange: async () => { check.disabled = true; const r = await item({ act: check.checked ? 'check' : 'reopen', id: i.id }, i.id, done ? 'Back on the list.' : i.side === 'you' ? 'Done. It’s under Done now.' : 'Checked off.'); if (r) { check.disabled = false; check.checked = done; if (!r.stay && !gone(r)) note(OOPS); } } }) : null;
+      const check = !asks && !extra && i.status !== 'closed' ? el('input', { type: 'checkbox', checked: done, onchange: async () => { check.disabled = true; const r = await item({ act: check.checked ? 'check' : 'reopen', id: i.id }, i.id, done ? 'Back on the list.' : i.side === 'you' ? 'Done. It’s under Complete now.' : 'Checked off.'); if (r) { check.disabled = false; check.checked = done; if (!r.stay && !gone(r)) note(OOPS); } } }) : null;
       const move = (to) => { const ids = group.map((x) => x.id); ids.splice(at, 1); ids.splice(to, 0, i.id); return { act: 'order', project: p.id, ids }; };
       const reply = writer('say:' + i.id, { open: i.comments.length || i.flag ? 'Write back' : 'Comment', label: 'Your comment', send: 'Send it', about: p.stage === 'agreement' ? 'They’ll see this once the work opens.' : 'They’ll see this on their page. It’s emailed to them too, unless one is already waiting for them.', run: (text) => item({ act: 'say', id: i.id, text }, i.id, 'Sent.') });
       const more = asks ? writer('extra:' + i.id, { open: 'That’s extra', value: EXTRA, label: 'What to tell them', send: 'Send it', about: 'This tells them it’s extra. Change the words however you like.', run: (text) => item({ act: 'extra', id: i.id, text }, i.id, 'Sent. It’s marked as extra.') }) : null;
@@ -234,17 +234,36 @@
     const got = them.filter((i) => i.status === 'done'), did = all.filter((i) => i.side === 'you' && i.status === 'done').sort((a, b) => b.done_at - a.done_at), closed = all.filter((i) => i.status === 'closed' && !i.flag);
     /* Something they've just dealt with stays in view until she's seen it */
     const late = did.filter((i) => i.flag), fresh = got.filter((i) => i.flag), past = did.length + got.length + closed.length;
-    box.append(el('div', { class: 'pills', role: 'group', 'aria-label': 'Which items to show' }, [['', 'To do'], ['done', 'Done (' + past + ')']].map(([k, t]) => el('button', { type: 'button', 'aria-pressed': String((view.show || '') === k), text: t, onclick: () => { if (!leave()) return; unsaved = false; view.show = k; draw(); } }))));
+    box.append(el('div', { class: 'pills', role: 'group', 'aria-label': 'Which items to show' }, [['', 'In process'], ['done', 'Complete (' + past + ')']].map(([k, t]) => el('button', { type: 'button', 'aria-pressed': String((view.show || '') === k), text: t, onclick: () => { if (!leave()) return; unsaved = false; view.show = k; draw(); } }))));
     if (view.show === 'done') {
       box.append(el('div', { class: 'cols' }, part('What you’ve done', did.map((i) => row(i)), 'Nothing yet.'), part('What they’ve done', got.map((i) => row(i)), 'Nothing yet.'), closed.length ? part('Questions you’ve answered', closed.map((i) => row(i))) : null));
       return box;
     }
     const mail = need.length && p.stage !== 'agreement' ? mailer(p.told ? 'Email them this list again' : 'Email them this list', { project: p.id }, get) : null;
+    if (p.stage === 'try') box.append(ready(p, need.length, mine.length));
     if (asks.length || late.length) box.append(part(asks.length ? 'They asked for' : 'New on finished work', [...asks, ...late].map((i) => row(i))));
     box.append(el('div', { class: 'cols' },
       part('Your turn', mine.map((i) => row(i, mine)), 'Nothing on your list.', adder('you', 'Add something you’ll do')),
       part('Their turn', [...fresh.map((i) => row(i)), ...need.map((i) => row(i, need))], 'Nothing right now.', adder('them', 'Add something you need'), mail ? el('p', { class: 'acts' }, mail.b, p.told ? el('span', { class: 'fine', text: 'Emailed ' + short(p.told) }) : null) : null, mail ? mail.spot : null)));
+    if (p.stage === 'work') box.append(ready(p, need.length, mine.length));
     return box;
+  }
+
+  /* The client only sees the validation once she asks for it here */
+  let justAsked = '';
+  function ready(p, theirs, yours) {
+    const move = async (stage, done) => { if (!leave()) return; const r = await call('/desk/project', { id: p.id, title: p.title, stage, data: p.data }); if (r.ok) { unsaved = false; await get(); note(done); } else if (!gone(r)) note(OOPS); };
+    if (p.valid) return el('section', { class: 'col call' }, el('h3', { text: 'They’ve validated it' }), el('p', { text: 'Confirmed by ' + p.valid.who + ', ' + day(p.valid.at) + '. The handoff opens once it’s paid in full.' }));
+    if (p.stage === 'try') {
+      const mail = mailer(p.asked ? 'Email them again' : 'Email them that it’s ready', { validate: p.id }, get);
+      const box = el('section', { class: 'col call' }, el('h3', { text: 'Waiting for them to validate it' }), el('p', { text: 'Pre-handoff validation is in their menu now.' + (p.asked ? ' Emailed ' + short(p.asked) + '.' : ' They haven’t been emailed about it.') }), el('div', { class: 'acts' }, mail.b, sure('Take it back', 'Yes, take it off their menu', () => move('work', 'It’s off their menu. The project is back at The work.'))), mail.spot);
+      if (justAsked === p.id) { justAsked = ''; mail.b.click(); }
+      return box;
+    }
+    const open = [theirs ? theirs + ' on their list' : '', yours ? yours + ' on yours' : ''].filter(Boolean).join(' and '), ask = () => { justAsked = p.id; return move('try', 'It’s in their menu now. Here’s an email to let them know.'); };
+    const b = open ? sure('Ask them to validate', 'Yes, ask them anyway', ask) : el('button', { type: 'button', class: 'plain', text: 'Ask them to validate', onclick: ask });
+    b.classList.add('yes');
+    return el('section', { class: 'col call' }, el('h3', { text: 'Ready for them to check it all?' }), el('p', { text: open ? 'Still open: ' + open + '. You may want to finish those first.' : 'Everything on both lists is complete.' }), el('p', { text: 'This adds Pre-handoff validation to their menu. You’ll see the email before it goes out.' }), el('div', { class: 'acts' }, b));
   }
 
   function memo(p) {
