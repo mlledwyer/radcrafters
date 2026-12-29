@@ -58,10 +58,22 @@
     return { read: () => live.map((r) => r.read()), box: el('fieldset', {}, el('legend', { text: title }), holder, el('button', { type: 'button', class: 'plain', text: add, onclick: () => { put({}, true); unsaved = true; } })) };
   }
 
+  /* Where the project is. One click moves it, and they see the change right away. */
+  const STEPS = [['agreement', 'Agreement', 'They read it, sign it and pay'], ['work', 'The work', 'They see what you’ve done'], ['try', 'Your turn', 'It works, and they’re trying it'], ['handoff', 'The handoff', 'It’s all theirs']];
+  function steps(p) {
+    return el('div', { class: 'stages', role: 'group', 'aria-label': 'Where ' + p.title + ' is now' }, el('h4', { text: 'Where it is now' }), el('p', { text: 'It moves to The work by itself once they’ve signed and paid what’s due. You can also move it yourself.' }),
+      el('div', {}, STEPS.map(([v, name, about], i) => el('button', { type: 'button', 'aria-pressed': String(v === p.stage), onclick: async (e) => {
+        if (v === p.stage) return;
+        if (unsaved) return note('Save your changes first, then move it.');
+        e.currentTarget.disabled = true;
+        const r = await call('/desk/project', { id: p.id, title: p.title, stage: v, data: p.data });
+        if (r.ok) { await get(); note('Moved to ' + name + '. They can see it now.'); }
+        else { e.target.closest('button').disabled = false; if (!gone(r)) note(OOPS); }
+      } }, el('b', { text: (i + 1) + '. ' + name }), el('span', { text: about })))));
+  }
+
   function project(c, p) {
     const x = p.data, title = input('Project name', p.title, { maxlength: 120 });
-    const stage = el('select', {}, [['agreement', '1. Agreement: they see what we agreed'], ['work', '2. Working: they see what I’ve done'], ['try', '3. Your turn: it works and they’re trying it'], ['handoff', '4. Handed off: it’s all theirs']].map(([v, t]) => el('option', { value: v, text: t })));
-    stage.value = p.stage;
     const deal = Object.fromEntries([['what', 'What I’ll do'], ['done', 'What “done” means'], ['cost', 'What it costs'], ['fix', 'If something breaks'], ['own', 'Who owns it']].map(([k, l]) => [k, input(l, x.deal[k], { rows: 2, maxlength: 2000 })]));
     const when = (n) => { const t = p.ticks.find((k) => k.need === n.id); return t ? 'Ticked by ' + t.who + ', ' + new Date(t.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : ''; };
     const needs = rows('What I need from you', x.needs.map((n) => ({ ...n, ticked: when(n) })), [['text', 'Something for them to do', { maxlength: 500 }]], 'Add something they need to do');
@@ -73,11 +85,11 @@
     const form = el('form', { class: 'fill edit', autocomplete: 'off', novalidate: true, oninput: () => { unsaved = true; }, onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
       if (!title.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
-      const body = { title: title.i.value, stage: stage.value, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
+      const body = { title: title.i.value, stage: p.stage, was: p.stage, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
       const r = await call('/desk/project', p.id ? { id: p.id, ...body } : { client: c.id, ...body });
       if (r.ok) { unsaved = false; await get(); note('Saved. They’ll see it the next time they open the page.'); }
       else if (!gone(r)) err.textContent = OOPS + ' Your changes are still here.';
-    } }, title.box, el('label', {}, 'Where it is now', stage),
+    } }, title.box,
     el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), needs.box, did.box, own.box,
     el('p', { class: 'warn', text: 'Only say where the keys are kept, like the name of their vault. Never the keys themselves.' }), how.box, free.box, err,
     el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' }), p.id ? sure('Remove this project', p.papers.some((a) => a.status === 'signed') ? 'Yes, remove it and its signed agreement' : 'Yes, remove it for good', async () => { const r = await call('/desk/remove', { project: p.id }); if (r.ok) { unsaved = false; await get(); note('Removed.'); } else if (!gone(r)) note(OOPS); }) : null));
@@ -126,7 +138,7 @@
     const act = async (body, done) => {
       if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return;
       const r = await call('/desk/payment', body);
-      if (r.ok) { unsaved = false; await get(); note(r.opened ? 'Marked paid. That was the last one, so their handoff is open.' : done); }
+      if (r.ok) { unsaved = false; await get(); note(r.opened ? 'Marked paid. That was the last one, so their handoff is open.' : r.started ? 'Marked paid. Their project has moved to The work.' : done); }
       else if (gone(r)) return;
       else if (r.late) { unsaved = false; await get(); note('That one just changed. Here’s where it is now.'); }
       else note(OOPS);
@@ -169,7 +181,7 @@
     } }, el('b', { text: x.name }), el('span', { text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))))) : null;
     const one = c ? el('section', { class: 'part', id: 'client' }, el('h2', { text: c.name }), el('p', {}, el('a', { href: 'project.html?client=' + c.id, text: 'See what they see' })),
       el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
-      c.projects.map((p) => [el('h3', { text: p.title }), project(c, p), wording ? papers(c, p) : null, stripe ? money(c, p) : null]),
+      c.projects.map((p) => [el('h3', { text: p.title }), steps(p), project(c, p), wording ? papers(c, p) : null, stripe ? money(c, p) : null]),
       el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
     app.replaceChildren(...[top, el('section', { class: 'part' }, adder(), paster()), list, one, clients.length && wording ? standard() : null].filter(Boolean));

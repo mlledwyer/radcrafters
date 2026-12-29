@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 8 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 9 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -399,13 +399,14 @@ function clean(d) {
 }
 
 async function saveProject(b, env, reply) {
+  // "was" is the stage the desk had on screen. If she didn't change it, a step that opened by itself in the meantime stays open.
   const title = line(b.title, 120), stage = STAGES.includes(b.stage) ? b.stage : null;
   if (!title || !stage) return reply({ ok: false }, 400);
   const data = clean(b.data && typeof b.data === "object" ? b.data : {}), json = JSON.stringify(data);
   if (b.id) {
     const id = String(b.id);
     const r = await env.DB.batch([
-      env.DB.prepare("UPDATE projects SET title = ?, stage = ?, data = ? WHERE id = ?").bind(title, stage, json, id),
+      env.DB.prepare("UPDATE projects SET title = ?1, stage = CASE WHEN ?2 = ?5 THEN stage ELSE ?2 END, data = ?3 WHERE id = ?4").bind(title, stage, json, id, String(b.was || "")),
       env.DB.prepare("DELETE FROM ticks WHERE project_id = ? AND need NOT IN (SELECT value FROM json_each(?))").bind(id, JSON.stringify(data.needs.map((n) => n.id)))
     ]);
     return r[0].meta.changes ? reply({ ok: true, id, data }) : reply({ ok: false }, 404);
@@ -510,6 +511,7 @@ async function sign(b, me, request, env, ctx, reply) {
     .bind(name, me.email, now, line(request.headers.get("CF-Connecting-IP"), 60), line(request.headers.get("User-Agent"), 300), String(b.id || ""), String(b.hash || ""), me.client_id).first();
   if (!a) return reply({ ok: false, changed: true }, 409);
   const where = await env.DB.prepare("SELECT p.title AS project, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ?").bind(a.project_id).first();
+  where.started = await startWork(env, a.project_id);
   ctx.waitUntil(Promise.all([[me.email, env.MAIL_TO || TO], [env.MAIL_TO || TO, me.email]].map(([to, back]) => post(env, signedMail(env, a, where, to, back)))));
   return reply({ ok: true, at: now });
 }
@@ -517,7 +519,7 @@ async function sign(b, me, request, env, ctx, reply) {
 const when = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long", timeStyle: "short" }) + " Pacific";
 function signedMail(env, a, where, to, back) {
   const mine = to === (env.MAIL_TO || TO);
-  const intro = mine ? `${a.signed_name} signed the agreement for ${where.project}. Here’s your copy.` : "Thank you. Here’s your copy, word for word. It’s also on your project page whenever you need it.";
+  const intro = mine ? `${a.signed_name} signed the agreement for ${where.project}.${where.started ? " Nothing is due yet, so it’s moved to The work." : ""} Here’s your copy.` : "Thank you. Here’s your copy, word for word. It’s also on your project page whenever you need it.";
   const record = [`For Radcrafters LLC: ${a.from_name}, ${when(a.from_at)}`, `For ${where.client}: ${a.signed_name} (${a.signed_email}), ${when(a.signed_at)}`, `They agreed to this: “${a.consent}”`, `Fingerprint of the words above: ${a.hash}`];
   const words = a.body.split(/\n{2,}/).map((part) => {
     const m = /^# (.*)\n?([\s\S]*)$/.exec(part), text = m ? m[2] : part;
@@ -620,14 +622,39 @@ async function settle(s, env, ctx) {
   }
   const r = await env.DB.prepare("UPDATE payments SET status = 'paid', how = 'stripe', intent = ?, paid_at = ?, failed = NULL WHERE id = ? AND status IN ('due', 'processing')").bind(s.payment_intent, Date.now(), id).run();
   if (!r.meta.changes) return;
-  const opened = await openHandoff(env, m.project_id);
-  ctx.waitUntil(word(env, `${m.client} paid ${dollars(m.cents)}`, `That’s for ${m.project} (${m.label}).${opened ? " It was the last payment, so their handoff is open now." : ""}`));
+  const started = await startWork(env, m.project_id), opened = !started && await openHandoff(env, m.project_id);
+  ctx.waitUntil(thanks(env, m, started, opened));
+  ctx.waitUntil(word(env, `${m.client} paid ${dollars(m.cents)}`, `That’s for ${m.project} (${m.label}).${opened ? " It was the last payment, so their handoff is open now." : ""}${started ? " Their project has moved to The work." : ""}`));
+}
+
+/* Once they've signed and paid whatever is due up front, the work starts by itself. A bank payment has to clear first. */
+async function startWork(env, project) {
+  const r = await env.DB.prepare("UPDATE projects SET stage = 'work' WHERE id = ?1 AND stage = 'agreement' AND EXISTS (SELECT 1 FROM agreements WHERE project_id = ?1 AND status = 'signed') AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND due = 'now' AND status IN ('due', 'processing'))").bind(project).run();
+  return !!r.meta.changes;
 }
 
 /* Once it works and everything's paid, the handoff opens by itself. */
 async function openHandoff(env, project) {
   const r = await env.DB.prepare("UPDATE projects SET stage = 'handoff' WHERE id = ?1 AND stage = 'try' AND EXISTS (SELECT 1 FROM payments WHERE project_id = ?1) AND NOT EXISTS (SELECT 1 FROM payments WHERE project_id = ?1 AND status IN ('due', 'processing'))").bind(project).run();
   return !!r.meta.changes;
+}
+
+/* Tells everyone who signs and pays for the client that the money arrived. No sign-in link in this one, because people forward these to their bookkeeper. */
+async function thanks(env, m, started, opened) {
+  const test = stripeMode(env) === "test", there = "https://radcrafters.com/client/";
+  const people = await all(env.DB.prepare("SELECT name, email FROM people WHERE client_id = ? AND role = 'lead' AND seen IS NOT NULL").bind(m.client_id));
+  const next = started ? "That’s everything I need to begin, so your project has moved to The work." : opened ? "That was the last payment. Your handoff is open, and everything in it is yours." : "";
+  const rows = [["Amount", dollars(m.cents)], ["For", `${m.project} (${m.label})`], ["Paid", new Date().toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "long" })], ["Paid to", "Radcrafters LLC"]];
+  const where = "Your receipt is on your project page, under Agreement and payments.", note = "This is a test. No real money moved.";
+  await Promise.all(people.map((x) => {
+    const hi = `Hi ${x.name.split(" ")[0]},`, got = `Your payment of ${dollars(m.cents)} came through. Thank you.`;
+    const link = `<a href="${there}" style="color:inherit;font-weight:700">Go to your page</a>`;
+    return post(env, {
+      from: env.MAIL_FROM || FROM, to: [x.email], reply_to: env.MAIL_TO || TO, subject: `${test ? "Test: " : ""}I got your payment of ${dollars(m.cents)}`,
+      text: [hi, got, next, rows.map((q) => q.join(": ")).join("\n"), where, there, test ? note : "", "Questions? Just reply. It comes straight to me.", "Shannon, Radcrafters LLC, Long Beach, California"].filter(Boolean).join("\n\n"),
+      html: page("Paid. Thank you.", p(esc(hi), 16) + p(esc(got), 16) + (next ? p(esc(next), 16) : "") + p(esc(where) + " " + link, test ? 16 : 28) + (test ? p(`<b>${note}</b>`, 28) : ""), rows, "Questions? Just reply. It comes straight to me.<br>Shannon, Radcrafters LLC, Long Beach, California", got)
+    });
+  }));
 }
 
 /* A short note to Shannon */
@@ -685,8 +712,8 @@ async function deskPayment(b, env, ctx, reply) {
   const r = b.act === "remove" ? await env.DB.prepare("DELETE FROM payments WHERE id = ? AND status = 'due'").bind(m.id).run()
     : await env.DB.prepare("UPDATE payments SET status = 'paid', how = 'other', paid_at = ?, failed = NULL WHERE id = ? AND status = 'due'").bind(Date.now(), m.id).run();
   if (!r.meta.changes) return reply({ ok: false, late: true }, 409);
-  const opened = b.act === "mark" && await openHandoff(env, m.project_id);
-  return reply({ ok: true, opened });
+  const started = b.act === "mark" && await startWork(env, m.project_id), opened = b.act === "mark" && !started && await openHandoff(env, m.project_id);
+  return reply({ ok: true, opened, started });
 }
 
 /* ---------- Short notes that bring someone to their page ---------- */

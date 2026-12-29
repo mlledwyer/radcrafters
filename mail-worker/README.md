@@ -32,6 +32,8 @@
 - In Stripe, send events to `https://api.radcrafters.com/stripe`: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`.
 - Prices come from the database, never from the page. Each payment has one open checkout at a time, so it can't be paid twice.
 - A payment only becomes paid when Stripe says so, by signed message or by asking Stripe directly.
+- When an online payment clears, Shannon gets a note and the client's signers get a confirmation.
+- Once the client has signed and paid what's due up front, the project moves to "The work" by itself. If nothing is due up front, signing moves it.
 - When a project is at "Your turn" and everything is paid, the handoff opens by itself.
 
 Optional variables: `MAIL_TO` (default shannon@radcrafters.com) and `MAIL_FROM` (default `Shannon at Radcrafters <shannon@radcrafters.com>`, so her profile photo shows).
