@@ -86,13 +86,13 @@
       e.preventDefault(); err.textContent = '';
       if (!title.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
       const body = { title: title.i.value, stage: p.stage, was: p.stage, data: { deal: Object.fromEntries(Object.keys(deal).map((k) => [k, deal[k].i.value])), needs: needs.read(), did: did.read(), own: own.read(), how: how.read(), free: free.i.value } };
-      const r = await call('/desk/project', p.id ? { id: p.id, ...body } : { client: c.id, ...body });
+      const r = await call('/desk/project', { id: p.id, ...body });
       if (r.ok) { unsaved = false; await get(); note('Saved. They’ll see it the next time they open the page.'); }
       else if (!gone(r)) err.textContent = OOPS + ' Your changes are still here.';
     } }, title.box,
     el('fieldset', {}, el('legend', { text: 'The agreement, in short' }), Object.values(deal).map((f) => f.box)), needs.box, did.box, own.box,
     el('p', { class: 'warn', text: 'Only say where the keys are kept, like the name of their vault. Never the keys themselves.' }), how.box, free.box, err,
-    el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' }), p.id ? sure('Remove this project', p.papers.some((a) => a.status === 'signed') ? 'Yes, remove it and its signed agreement' : 'Yes, remove it for good', async () => { const r = await call('/desk/remove', { project: p.id }); if (r.ok) { unsaved = false; await get(); note('Removed.'); } else if (!gone(r)) note(OOPS); }) : null));
+    el('div', { class: 'acts' }, el('button', { class: 'act', text: 'Save it' })));
     return form;
   }
 
@@ -113,6 +113,7 @@
     const spot = el('div', {}), start = el('button', { type: 'button', class: signed.length ? 'plain' : 'act', text: signed.length ? 'Write up another one' : 'Write it up', onclick: () => {
       const g = p.data.deal, need = [['what', 'What I’ll do'], ['done', 'What “done” means'], ['cost', 'What it costs'], ['fix', 'If something breaks'], ['own', 'Who owns it']].filter(([k]) => !g[k] && wording.includes('{' + k + '}')).map((x) => x[1]);
       if (unsaved) return note('Save the project first, so the agreement uses your latest words.');
+      if (need.length) { const f = box.closest('.proj').querySelector('.details'); f.open = true; f.scrollIntoView(); }
       if (need.length) return note('Fill these in under “The agreement, in short” and save first: ' + need.join(', ') + '.');
       const v = { client: c.name, project: p.title, ...g };
       const title = input('What to call it', 'Project agreement', { maxlength: 120 }), body = input('Read it all the way through, and change anything you like', wording.replace(/\{([a-z]+)\}/g, (m, k) => v[k] || m), { rows: 24, maxlength: 40000 });
@@ -161,6 +162,39 @@
     return box;
   }
 
+  /* One project, folded up unless it's the one she's working on */
+  let showing = null;
+  const unfolded = new Set();
+  function card(c, p) {
+    const on = p.id === showing;
+    const head = el('h3', {}, el('button', { type: 'button', 'aria-expanded': String(on), onclick: () => {
+      if (unsaved && !confirm('You have changes you haven’t saved. Leave them behind?')) return;
+      unsaved = false; showing = on ? '' : p.id; draw();
+      const y = document.getElementById('p-' + p.id); if (y) { y.querySelector('h3 button').focus({ preventScroll: true }); y.scrollIntoView({ block: 'nearest' }); }
+    } }, el('b', { text: p.title }), el('span', { text: LABEL[p.stage] })));
+    if (!on) return el('div', { class: 'proj', id: 'p-' + p.id }, head);
+    const goes = [p.papers.some((a) => a.status === 'signed') ? 'its signed agreement' : '', p.payments.some((m) => m.status !== 'due') ? 'its payment history' : ''].filter(Boolean);
+    const details = el('details', { class: 'more details', open: unfolded.has(p.id) || !p.data.deal.what, ontoggle: (e) => { if (e.target === details) unfolded[details.open ? 'add' : 'delete'](p.id); } }, el('summary', { text: 'Edit what’s on their page' }), project(c, p));
+    return el('div', { class: 'proj', id: 'p-' + p.id }, head,
+      el('p', { class: 'drop' }, sure('Remove this project', goes.length ? 'Yes, remove it, along with ' + goes.join(' and ') : 'Yes, remove it for good', async () => {
+        const r = await call('/desk/remove', { project: p.id });
+        if (r.ok) { unsaved = false; showing = null; await get(); note('Removed ' + p.title + '.'); } else if (!gone(r)) note(OOPS);
+      })),
+      steps(p), stripe ? money(c, p) : null, wording ? papers(c, p) : null, details);
+  }
+
+  /* A new project only needs a name to start */
+  function another(c) {
+    const name = input('What’s the project called?', '', { maxlength: 120 }), err = el('p', { class: 'err', role: 'alert' });
+    return el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), el('form', { class: 'fill', autocomplete: 'off', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      if (!name.i.value.trim()) { err.textContent = 'It needs a name.'; return; }
+      if (unsaved && !confirm('You have changes you haven’t saved. Leave them behind?')) return;
+      const r = await call('/desk/project', { client: c.id, title: name.i.value, stage: 'agreement', data: {} });
+      if (r.ok) { unsaved = false; showing = r.id; await get(); note('Added. They’ll see it the next time they open the page.'); } else if (!gone(r)) err.textContent = OOPS;
+    } }, name.box, err, el('button', { class: 'act', text: 'Add it' })));
+  }
+
   function standard() {
     const w = input('Your standard project agreement', wording, { rows: 24, maxlength: 40000 }), err = el('p', { class: 'err', role: 'alert' });
     return el('section', { class: 'part' }, el('details', { class: 'more' }, el('summary', { text: 'Your standard agreement' }), el('form', { class: 'signs', oninput: () => { unsaved = true; }, onsubmit: async (e) => {
@@ -173,16 +207,16 @@
   const LABEL = { agreement: 'Agreement', work: 'Working', try: 'Their turn', handoff: 'Handed off' };
   function draw() {
     const c = clients.find((x) => x.id === open);
+    if (c && showing !== '' && !c.projects.some((p) => p.id === showing)) showing = c.projects.length ? c.projects[0].id : null;
     const top = el('section', { class: 'hero' }, el('h1', { text: clients.length ? 'Who needs you today?' : 'Add your first client.' }), el('p', { text: 'Only you can see this page.' }));
     const list = clients.length ? el('section', { class: 'part' }, el('h2', { text: 'Clients' }), el('ul', { class: 'clients' }, clients.map((x) => el('li', {}, el('button', { type: 'button', 'aria-expanded': String(x.id === open), onclick: () => {
       if (unsaved && !confirm('You have changes you haven’t saved. Leave them behind?')) return;
-      unsaved = false; open = x.id === open ? null : x.id; draw();
+      unsaved = false; open = x.id === open ? null : x.id; showing = null; draw();
       const y = document.getElementById('client'); if (y) y.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     } }, el('b', { text: x.name }), el('span', { text: x.projects.map((p) => p.title + ': ' + LABEL[p.stage]).join(', ') || 'No project yet' })))))) : null;
     const one = c ? el('section', { class: 'part', id: 'client' }, el('h2', { text: c.name }), el('p', {}, el('a', { href: 'project.html?client=' + c.id, text: 'See what they see' })),
       el('h3', { text: 'Who can sign in' }), peopleList(c.people, { client: c.id, edit: true, seen: true, reload: async () => { if (unsaved && !confirm('You have changes to the project you haven’t saved. Leave them behind?')) return; unsaved = false; await get(); } }),
-      c.projects.map((p) => [el('h3', { text: p.title }), steps(p), project(c, p), wording ? papers(c, p) : null, stripe ? money(c, p) : null]),
-      el('details', { class: 'more' }, el('summary', { text: 'Start another project' }), project(c, { title: '', stage: 'agreement', ticks: [], data: { deal: {}, needs: [], did: [], own: [], how: [], free: '' } })),
+      c.projects.length ? el('h3', { text: c.projects.length > 1 ? 'Projects' : 'Project' }) : null, c.projects.map((p) => card(c, p)), another(c),
       el('p', { class: 'end' }, sure('Remove ' + c.name, 'Yes, remove them and everything here for good', async () => { const r = await call('/desk/remove', { client: c.id }); if (r.ok) { open = null; unsaved = false; await get(); note('Removed. Nobody there can sign in anymore.'); } else if (!gone(r)) note(OOPS); }))) : null;
     app.replaceChildren(...[top, el('section', { class: 'part' }, adder(), paster()), list, one, clients.length && wording ? standard() : null].filter(Boolean));
   }

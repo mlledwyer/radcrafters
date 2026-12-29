@@ -140,3 +140,9 @@ body:has(#print)>*:not(#print){display:none!important}body:has(#print){display:b
 .pays strong{font-size:32px;line-height:1;letter-spacing:-.045em}.pays .end{margin:0!important;justify-self:end}.pays .acts{justify-content:flex-end}
 @media(max-width:700px){.pays li{grid-template-columns:minmax(0,1fr) auto}.pays li>:last-child:not(:empty){grid-column:1/-1;justify-self:start;justify-content:flex-start}}
 .part>.more:first-child{border-top:0}
+
+.proj{max-width:1100px;margin:0 0 6px;border:3px solid var(--ink);border-radius:12px}
+.part .proj h3{margin:0}.proj h3 button{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 20px;width:100%;min-height:64px;padding:16px 22px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer}
+.proj h3 b{font:700 24px/1.2 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere;min-width:0}.proj h3 span{font:400 15px/1.4 var(--mono);letter-spacing:0}
+.proj>:not(h3){margin-left:22px;margin-right:22px}.proj .drop{margin-top:0;margin-bottom:24px}.proj .papers{margin-bottom:32px}.proj .details{max-width:none}.proj .edit{margin:8px 0 28px}
+.proj+.more{margin-top:28px}
