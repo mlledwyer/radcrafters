@@ -32,7 +32,7 @@ export default {
     };
     const reply = (data, status = 200, extra) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
     if (request.method === "OPTIONS") return new Response(null, { headers });
-    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 13 });
+    if (url.pathname === "/health") return reply({ ok: true, resend: !!env.RESEND_API_KEY, turnstile: !!env.TURNSTILE_SECRET, database: await alive(env), stripe: stripeMode(env), version: 14 });
     // Stripe isn't a browser, so it has no origin. Its signature is checked instead.
     if (url.pathname === "/stripe" && request.method === "POST") {
       try { return await fromStripe(request, env, ctx, reply); }
@@ -353,6 +353,10 @@ const all = async (q) => (await q.all()).results;
 const PEOPLE = "SELECT id, client_id, name, email, role, seen FROM people";
 const plain = (p) => { const { client_id, data, ...rest } = p; return data === undefined ? rest : { ...rest, data: JSON.parse(data) }; };
 
+/* A project as its client may see it. The handoff details don't leave the database for them until the handoff opens.
+   The empty lists stay, because the page reads them. The desk doesn't use this: Shannon sees everything at every stage. */
+const forClient = (p) => { const q = plain(p); return q.stage === "handoff" ? q : { ...q, data: { ...q.data, own: [], how: [], free: "" } }; };
+
 async function showClient(url, me, env, reply) {
   // A client only ever sees their own page. Shannon can look at anyone's.
   const id = me.owner ? url.searchParams.get("client") || "" : me.client_id;
@@ -372,7 +376,7 @@ async function showClient(url, me, env, reply) {
   return reply({
     ok: true, stripe: stripeMode(env), owner: me.owner, me: me.owner ? null : { id: me.id, name: me.name, role: me.role }, client,
     people: who.map((p) => { const { seen, ...rest } = plain(p); return rest; }),
-    projects: projects.map((p) => ({ ...plain(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), looked: (looks.find((l) => l.project_id === p.id) || { at: 0 }).at, papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
+    projects: projects.map((p) => ({ ...forClient(p), items: withComments(items, comments, p.id), valid: okOf(valid, p.id), looked: (looks.find((l) => l.project_id === p.id) || { at: 0 }).at, papers: papers.filter((a) => a.project_id === p.id), payments: money.filter((m) => m.project_id === p.id) }))
   });
 }
 
